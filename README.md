@@ -8,6 +8,14 @@
 
 ------
 
+## About this fork
+
+This repository is a fork of [KYBER](https://github.com/ArmchairDevelopers/Kyber) that adds a **LAN hosting mode**: a server can be hosted and joined directly over the local network (host IP + port `25200`), without going through the online API or the Kyber proxies.
+
+The goal is better stability (and lower latency) when playing with friends on the same network: no online registration, no proxy relay, a direct connection to the host machine. In LAN mode, the Host tab gets a dedicated **LAN SERVER** entry point and reuses the full hosting UI (map rotation, mods, server settings, in-game controls and moderation, session kick/ban, optional server password). Other players join via **LAN Play → JOIN** in the launcher.
+
+> Transparency note: the LAN mode in this fork was developed with the assistance of an AI assistant. Everything else is the upstream KYBER codebase, still under the GPL-3.0 license below.
+
 ## Development
 
 KYBER is developed using a monorepo structure and contains multiple projects and shared packages.

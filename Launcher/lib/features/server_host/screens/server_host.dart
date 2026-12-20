@@ -1,6 +1,7 @@
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/material.dart' as mt;
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:kyber_launcher/core/config/colors.dart';
 import 'package:kyber_launcher/features/kyber/providers/kyber_status_cubit.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_entry.dart';
@@ -119,6 +120,14 @@ class _ServerHostState extends State<ServerHost> {
                           text: 'NEW',
                           onPressed: () {
                             setState(() => createServer = true);
+                          },
+                        ),
+                        const SizedBox(width: 15),
+                        KyberButton(
+                          icon: const Icon(mt.Icons.lan),
+                          text: 'LAN SERVER',
+                          onPressed: () {
+                            context.go('/server_host?lan=1');
                           },
                         ),
                         const SizedBox(width: 15),
