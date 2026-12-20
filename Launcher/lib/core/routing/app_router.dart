@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:kyber_collection/kyber_collection.dart';
 import 'package:kyber_launcher/features/download_manager/screens/download_manager.dart';
 import 'package:kyber_launcher/features/frosty/screens/create_frosty_collection.dart';
+import 'package:kyber_launcher/features/kyber/providers/kyber_status_cubit.dart';
 import 'package:kyber_launcher/features/kyber/widgets/debug_server_launcher.dart';
+import 'package:kyber_launcher/features/server_moderation/providers/moderation_cubit.dart';
 import 'package:kyber_launcher/features/maxima/providers/maxima_cubit.dart';
 import 'package:kyber_launcher/features/mod_browser/providers/mod_cubit.dart';
 import 'package:kyber_launcher/features/mod_browser/providers/mod_search_cubit.dart';
@@ -308,6 +310,16 @@ final router = GoRouter(
             await sl.isReady<ModService>();
           },
           pageBuilder: (context, state) {
+            // Returning to the Host tab while a LAN server is running (e.g.
+            // after visiting Stats) navigates here without ?lan=1; keep the
+            // LAN session instead of falling back to the online host page,
+            // which would also reset the moderation cubit via setLanMode.
+            final kyberStatus = context.read<KyberStatusCubit>().state;
+            final lanMode =
+                state.uri.queryParameters['lan'] == '1' ||
+                (context.read<ModerationCubit>().state.lanMode &&
+                    kyberStatus is KyberStatusHosting &&
+                    kyberStatus.serverState.id.isEmpty);
             return buildCustomPage(
               state: state,
               child: MultiBlocProvider(
@@ -319,7 +331,7 @@ final router = GoRouter(
                   initialPage: state.uri.queryParameters['page'] != null
                       ? int.tryParse(state.uri.queryParameters['page']!)
                       : null,
-                  lanMode: state.uri.queryParameters['lan'] == '1',
+                  lanMode: lanMode,
                 ),
               ),
             );
