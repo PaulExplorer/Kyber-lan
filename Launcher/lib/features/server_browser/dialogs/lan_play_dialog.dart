@@ -270,7 +270,7 @@ class _LanPlayDialogState extends State<LanPlayDialog> {
                 const SizedBox(height: 10),
                 Text(
                   _error!,
-                  style: const TextStyle(color: Colors.red),
+                  style: TextStyle(color: Colors.red),
                 ),
               ],
             ],
