@@ -30,6 +30,15 @@ class StartGameCommand extends Command<int> {
       ..addOption('raw-mods', help: 'Specify a list of mods to use', valueHelp: 'path/to/mod_file.json')
       ..addOption('collection-file', help: 'Specify the Mod Collection file to use', valueHelp: 'path/to/collection.kmodcollection')
       ..addOption('server-id', help: 'Specify the server id to connect to')
+      ..addOption(
+        'lan-ip',
+        help: 'Join a LAN server directly by IP (offline mode)',
+      )
+      ..addOption(
+        'lan-port',
+        defaultsTo: '25200',
+        help: 'Port of the LAN server (used with --lan-ip)',
+      )
       ..addOption('proxy-id', help: 'Specify the proxy id to use')
       ..addOption('token', abbr: 't')
       ..addOption('game-path', help: 'Specify the game path')
@@ -82,25 +91,39 @@ class StartGameCommand extends Command<int> {
       ..success('Logged in as ${player.displayName}.')
       ..info('Fetching Maxima auth token...');
 
-    final authToken = await getAuthToken();
-
-    _logger.info('Fetching Kyber auth token...');
-    try {
-      final kToken = await service.getAuthToken(authToken);
-      Env.set('KYBER_API_TOKEN', kToken);
-    } catch (e) {
-      if (e is GrpcError) {
-        if (e.code == StatusCode.unauthenticated || e.code == StatusCode.permissionDenied) {
-          _logger.err('Kyber Login Error: ${e.message}');
-        } else {
-          _logger.err('Failed to fetch Kyber auth token: ${e.message}');
-        }
-
+    final lanIpRaw = (argResults?['lan-ip'] as String?)?.trim();
+    final lanMode = lanIpRaw != null;
+    final lanIp = lanIpRaw ?? '';
+    if (lanMode) {
+      if (lanIp.isEmpty) {
+        _logger.err('Invalid LAN IP address');
         return ExitCode.usage.code;
       }
-    }
 
-    _logger.success('Kyber auth token fetched');
+      Env.set('KYBER_API_TOKEN', 'lan');
+      Env.set('KYBER_ONLINE_MODE', '0');
+      _logger.info('LAN mode enabled: joining $lanIp directly');
+    } else {
+      final authToken = await getAuthToken();
+
+      _logger.info('Fetching Kyber auth token...');
+      try {
+        final kToken = await service.getAuthToken(authToken);
+        Env.set('KYBER_API_TOKEN', kToken);
+      } catch (e) {
+        if (e is GrpcError) {
+          if (e.code == StatusCode.unauthenticated || e.code == StatusCode.permissionDenied) {
+            _logger.err('Kyber Login Error: ${e.message}');
+          } else {
+            _logger.err('Failed to fetch Kyber auth token: ${e.message}');
+          }
+
+          return ExitCode.usage.code;
+        }
+      }
+
+      _logger.success('Kyber auth token fetched');
+    }
 
     final rawModsPath = argResults?['raw-mods'] as String?;
     File? collectionFile;
@@ -136,7 +159,21 @@ class StartGameCommand extends Command<int> {
     }
 
     JoinServerRequest? joinServerByIP;
-    if (server != null) {
+    if (lanMode) {
+      final port = int.tryParse(argResults?['lan-port'] as String? ?? '');
+      if (port == null || port < 1 || port > 65535) {
+        _logger.err('Invalid LAN port. Expected a value between 1 and 65535');
+        return ExitCode.usage.code;
+      }
+
+      joinServerByIP = JoinServerRequest(
+        ip: lanIp,
+        port: port,
+        spectate: argResults?['spectate'] as bool? ?? false,
+        type: JoinServerType.DIRECT,
+        joinToken: '',
+      );
+    } else if (server != null) {
       KyberProxy? proxy;
       if (server.requiresProxy) {
         final proxyId = argResults?['proxy-id'] as String?;

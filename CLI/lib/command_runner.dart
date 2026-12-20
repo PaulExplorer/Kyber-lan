@@ -116,12 +116,16 @@ class KyberCliCommandRunner extends CompletionCommandRunner<int> {
 
       if (topLevelResults.command != null &&
           !topLevelResults.arguments.contains('--help')) {
+        final commandName = topLevelResults.command!.name;
+        final isLanCommand =
+            (commandName == 'start_server' &&
+                topLevelResults.command!['lan'] == true) ||
+            (commandName == 'start_game' &&
+                topLevelResults.command!['lan-ip'] != null);
         if (!topLevelResults.arguments.contains('--skip-updates') &&
             !Platform.isLinux &&
-            [
-              'start_server',
-              'start_game',
-            ].contains(topLevelResults.command!.name)) {
+            !isLanCommand &&
+            ['start_server', 'start_game'].contains(commandName)) {
           final userBranch =
               (Platform.environment['KYBER_MODULE_CHANNEL'] ??
                       topLevelResults.command!['module-branch'])

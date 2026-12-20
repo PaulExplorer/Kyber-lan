@@ -255,7 +255,7 @@ void Server::LoadNextLevel(
     InitLevelSetup(&levelSetup, level, mode, startPoint, initialSubLevel);
     ServerLoadLevelMessage_post(&levelSetup, true, true);
 
-    if (!updateServerBrowser || m_serverId.empty())
+    if (!updateServerBrowser || !m_onlineMode || m_serverId.empty())
     {
         return;
     }
@@ -771,6 +771,11 @@ void Server::Heartbeat(const UpdateParameters& params)
 
 void Server::Register(bool force, bool reuseId)
 {
+    if (!IsOnlineMode())
+    {
+        return;
+    }
+
     if (!force && (!IsRunning() || !m_creationInfo || !m_onlineMode))
     {
         return;

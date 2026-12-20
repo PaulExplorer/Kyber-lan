@@ -32,6 +32,7 @@ class MaximaHelper {
     ModCollectionMetaData? modCollection,
     bool showCollectionSelector = true,
     InitializeRequest? initializeRequest,
+    bool lanMode = false,
   }) async {
     if (modCollection == null && showCollectionSelector) {
       modCollection = await showKyberDialog<ModCollectionMetaData?>(
@@ -56,12 +57,16 @@ class MaximaHelper {
       }
 
       final modPaths = modCollection.getModPaths();
-      final preloadedMods = await sl
-          .get<KyberGRPCService>()
-          .launcherClient
-          .getPreloadedMods(Empty());
+      final preloadedModCount = lanMode
+          ? 0
+          : (await sl
+                    .get<KyberGRPCService>()
+                    .launcherClient
+                    .getPreloadedMods(Empty()))
+                .mods
+                .length;
       final modLimit = Preferences.general.enabledPreloadMods
-          ? 1739 - preloadedMods.mods.length
+          ? 1739 - preloadedModCount
           : 1739;
       if (modPaths.length >= modLimit) {
         _logger.warning('Mod limit reached: ${modPaths.length}');
@@ -126,6 +131,7 @@ class MaximaHelper {
       builder: (_) => MaximaStartGameDialog(
         initializeRequest: initializeRequest,
         mods: modCollection?.getLocalMods().whereType<FrostyMod>().toList(),
+        lanMode: lanMode,
       ),
     );
   }
@@ -136,6 +142,7 @@ class MaximaHelper {
     String? gamePath,
     String? gameDataPath,
     List<FrostyMod>? mods,
+    bool lanMode = false,
   }) async {
     final path = Platform.environment['PATH'];
 
@@ -147,10 +154,18 @@ class MaximaHelper {
     final moduleDebug = Preferences.debug.moduleDebugLogs;
     final newPath = '$path;${FileHelper.getModuleDirectory().path}';
     final interfacePort = await KyberNetworkHelper.findAvailablePort();
-    final kToken = await sl.get<KyberGRPCService>().getAuthToken(
-      await maxima.getAuthToken(),
-    );
-    ProcessEnv.set('KYBER_API_TOKEN', kToken);
+    if (lanMode) {
+      // LAN/offline mode: the module must not register or authenticate
+      // against the online Kyber API.
+      ProcessEnv.set('KYBER_API_TOKEN', 'lan');
+      ProcessEnv.set('KYBER_ONLINE_MODE', '0');
+    } else {
+      final kToken = await sl.get<KyberGRPCService>().getAuthToken(
+        await maxima.getAuthToken(),
+      );
+      ProcessEnv.set('KYBER_API_TOKEN', kToken);
+      ProcessEnv.delete('KYBER_ONLINE_MODE');
+    }
     ProcessEnv.set(
       'KYBER_MODULE_VERSION',
       (await VersionModule.module.getCurrentVersion())!,

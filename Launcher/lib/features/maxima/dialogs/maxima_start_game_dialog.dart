@@ -29,11 +29,13 @@ class MaximaStartGameDialog extends StatefulWidget {
     this.gameDataDir,
     this.initializeRequest,
     this.mods,
+    this.lanMode = false,
   });
 
   final String? gameDataDir;
   final List<FrostyMod>? mods;
   final InitializeRequest? initializeRequest;
+  final bool lanMode;
 
   @override
   State<MaximaStartGameDialog> createState() => _MaximaStartGameDialogState();
@@ -69,7 +71,11 @@ class _MaximaStartGameDialogState extends State<MaximaStartGameDialog> {
       }
 
       final versionService = ModuleVersionService();
-      final available = await versionService.updateAvailable(module: .module);
+      // LAN mode must use the locally installed module (the official online
+      // module does not support offline play), so never auto-update here.
+      final available = widget.lanMode
+          ? false
+          : await versionService.updateAvailable(module: .module);
       if (available) {
         setState(() => updating = true);
 
@@ -132,7 +138,7 @@ class _MaximaStartGameDialogState extends State<MaximaStartGameDialog> {
       }
 
       final req = widget.initializeRequest ?? .new();
-      if (Preferences.general.enabledPreloadMods) {
+      if (!widget.lanMode && Preferences.general.enabledPreloadMods) {
         setState(() => preloadingMods = true);
         final preloadedMods = await PreloadedModsHelper.preloadMods();
         if (!mounted) {
@@ -153,8 +159,9 @@ class _MaximaStartGameDialogState extends State<MaximaStartGameDialog> {
       await checkService();
       await MaximaHelper.startGame(
             gameDataPath: widget.gameDataDir,
-            initializeRequest: widget.initializeRequest,
+            initializeRequest: req,
             mods: widget.mods,
+            lanMode: widget.lanMode,
           )
           .then((value) async {
             if (!mounted) {

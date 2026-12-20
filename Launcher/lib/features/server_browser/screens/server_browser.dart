@@ -5,6 +5,7 @@ import 'package:kyber_launcher/features/kyber/helper/kyber_status_helper.dart';
 import 'package:kyber_launcher/features/kyber/providers/kyber_api_status_cubit.dart';
 import 'package:kyber_launcher/features/lightswitch/models/status.dart';
 import 'package:kyber_launcher/features/server_browser/constants/modes.dart';
+import 'package:kyber_launcher/features/server_browser/dialogs/lan_play_dialog.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_entry.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_filter.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_list_state.dart';
@@ -133,6 +134,18 @@ class _HeaderBar extends StatelessWidget {
             const Expanded(
               flex: 2,
               child: _FilterDropdown(),
+            ),
+            const SizedBox(width: 15),
+            SizedBox(
+              height: 35,
+              width: 70,
+              child: KyberButton(
+                text: 'LAN',
+                onPressed: () => showKyberDialog(
+                  context: context,
+                  builder: (_) => const LanPlayDialog(),
+                ),
+              ),
             ),
             const SizedBox(width: 15),
             BlocBuilder<ServerListCubit, ServerListState>(

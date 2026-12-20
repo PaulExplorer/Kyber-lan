@@ -34,6 +34,11 @@ class StartServerCommand extends Command<int> {
         help: 'Starts a non-dedicated server',
         negatable: false,
       )
+      ..addFlag(
+        'lan',
+        help: 'Starts an offline LAN server without registering with Kyber',
+        negatable: false,
+      )
       ..addSeparator('Server Options')
       ..addOption('server-name', abbr: 'n', help: 'Specify the server name')
       ..addOption('server-password', abbr: 'p', help: 'Specify the server name')
@@ -113,8 +118,9 @@ class StartServerCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    final lanMode = argResults?['lan'] as bool? ?? false;
     final allowDedicated = Platform.environment['KYBER_BYPASS_DOCKER_I_REALLY_KNOW_WHAT_I_AM_DOING'];
-    if (allowDedicated == null || allowDedicated.isEmpty) {
+    if (!lanMode && (allowDedicated == null || allowDedicated.isEmpty)) {
       _logger.info(
         'To host dedicated servers, please use our Docker image. For more information, visit https://docs.kyber.gg',
       );
@@ -243,7 +249,11 @@ class StartServerCommand extends Command<int> {
     }
 
     late String kToken;
-    if (argResults?['token'] != null) {
+    if (lanMode) {
+      kToken = 'lan';
+      Env.set('KYBER_ONLINE_MODE', '0');
+      _logger.info('LAN mode enabled: server will not register online');
+    } else if (argResults?['token'] != null) {
       kToken = argResults?['token'] as String;
     } else {
       try {
@@ -270,10 +280,12 @@ class StartServerCommand extends Command<int> {
     final licenseId = '${userId}_file';
     final denuvoId = '${userId}_denuvo';
 
-    final existingToken = await _fetchLicense(id: denuvoId);
-    if (existingToken != null) {
-      _logger.info('Found existing Denuvo token, using it...');
-      Env.set('MAXIMA_DENUVO_TOKEN', existingToken);
+    if (!lanMode) {
+      final existingToken = await _fetchLicense(id: denuvoId);
+      if (existingToken != null) {
+        _logger.info('Found existing Denuvo token, using it...');
+        Env.set('MAXIMA_DENUVO_TOKEN', existingToken);
+      }
     }
 
     Env.delete('KYBER_HIDE_CONSOLE');
@@ -297,15 +309,17 @@ class StartServerCommand extends Command<int> {
     Env.set('KYBER_API_HOSTNAME', sl.get<KyberGRPCService>().host);
     Env.set('KYBER_HTTP_HOSTNAME', sl.get<KyberGRPCService>().httpHostname);
 
-    await _fetchLicense(id: licenseId, isFile: true);
+    if (!lanMode) {
+      await _fetchLicense(id: licenseId, isFile: true);
 
-    logStream.listen((event) {
-      switch (event.msg) {
-        case final String msg when event.msg.startsWith(_denuvoLogPrefix):
-          final token = msg.substring(_denuvoLogPrefix.length);
-          _uploadLicense(id: denuvoId, data: token);
-      }
-    });
+      logStream.listen((event) {
+        switch (event.msg) {
+          case final String msg when event.msg.startsWith(_denuvoLogPrefix):
+            final token = msg.substring(_denuvoLogPrefix.length);
+            _uploadLicense(id: denuvoId, data: token);
+        }
+      });
+    }
 
     final rawModsPath = argResults?['raw-mods'] as String?;
     ModData? modData;
@@ -511,7 +525,9 @@ class StartServerCommand extends Command<int> {
       (event) async {
         if (event == 'RequestLicense') {
           _logger.success('Kyber started');
-          _uploadLicense(id: licenseId);
+          if (!lanMode) {
+            _uploadLicense(id: licenseId);
+          }
         }
       },
       onDone: completion.complete,

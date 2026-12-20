@@ -1,0 +1,497 @@
+name: Build all artifacts
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  launcher-windows:
+    name: Launcher (Windows)
+    runs-on: windows-2022
+
+    env:
+      working-directory: ./Launcher
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Enable long paths
+        run: git config --system core.longpaths true
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup MSVC dev cmd (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-04-06
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./Launcher/rust -> target"
+          shared-key: ${{ runner.os }}-launcher-rust-deps
+          cache-on-failure: true
+
+      - name: Setup NuGet packages
+        shell: pwsh
+        run: |
+          nuget sources add -name "nuget.org" -source "https://api.nuget.org/v3/index.json" 2>$null
+          nuget install Microsoft.Web.WebView2
+          nuget install Microsoft.Windows.ImplementationLibrary
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          choco install llvm -y --no-progress
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install VS Build Tools + ATL
+        shell: pwsh
+        run: |
+          choco install visualstudio2022buildtools -y --no-progress
+          choco install visualstudio2022-workload-vctools -y --no-progress
+
+          $vsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+          & $vsInstaller modify `
+            --installPath "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools" `
+            --add Microsoft.VisualStudio.Component.VC.ATL `
+            --add Microsoft.VisualStudio.Component.VC.ATLMFC `
+            --quiet --norestart --nocache
+
+      - name: Setup Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: master
+          cache: true
+
+      - name: Install melos
+        shell: pwsh
+        run: |
+          flutter pub global activate melos 7.1.1
+          @(
+            "$env:LOCALAPPDATA\Pub\Cache\bin",
+            "$env:APPDATA\Pub\Cache\bin",
+            "$env:USERPROFILE\.pub-cache\bin",
+            "$env:USERPROFILE\.cargo\bin"
+          ) | ForEach-Object {
+            $_ | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Bootstrap workspace
+        run: melos bootstrap
+
+      - name: Generate FFI bindings
+        working-directory: ${{ env.working-directory }}
+        run: dart run tool/ffigen.dart
+
+      - name: Build Flutter app
+        working-directory: ${{ env.working-directory }}
+        run: flutter build windows --release
+
+      - name: Download runtime dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = "$env:GITHUB_WORKSPACE\_work"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          Invoke-WebRequest "https://s3.kyber.gg/artifacts/maxima-win64.zip" -OutFile "$work\maxima.zip"
+          Expand-Archive "$work\maxima.zip" -DestinationPath $work -Force
+          Invoke-WebRequest "https://s3.kyber.gg/artifacts/kyber-depends.zip" -OutFile "$work\depends.zip"
+          Expand-Archive "$work\depends.zip" -DestinationPath $work -Force
+
+      - name: Download installer tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest "https://s3.kyber.gg/artifacts/7za.exe" -OutFile "7za.exe"
+          Invoke-WebRequest "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "vc_redist.x64.exe"
+        working-directory: ./Launcher/installer
+
+      - name: Assemble launcher
+        working-directory: ${{ env.working-directory }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = "build\windows\x64\runner\Release"
+          $work = "$env:GITHUB_WORKSPACE\_work"
+          if (Test-Path "build\native_assets\windows") {
+            Copy-Item "build\native_assets\windows\*" "$release\" -Recurse -Force
+          }
+          Copy-Item "$work\maxima-service.exe" "$release\maxima-service.exe" -Force
+          Copy-Item "$work\maxima-bootstrap.exe" "$release\maxima-bootstrap.exe" -Force
+          Copy-Item "$work\vivoxsdk.dll" "$release\vivoxsdk.dll" -Force
+          if (Test-Path "rust\target\release\rust_lib.dll") {
+            Copy-Item "rust\target\release\rust_lib.dll" "$release\rust_lib.dll" -Force
+          }
+          if (Test-Path "third_party\libs") {
+            Get-ChildItem "third_party\libs\*.dll" | Copy-Item -Destination $release -Force
+          }
+          Copy-Item "$env:GITHUB_WORKSPACE\Launcher\installer\7za.exe" "$release\7za.exe" -Force
+          Compress-Archive -Path "$release\*" -DestinationPath "$env:GITHUB_WORKSPACE\kyber-launcher-windows-x64.zip" -Force
+
+      - name: Build installer
+        uses: Minionguyjpro/Inno-Setup-Action@v1.2.7
+        with:
+          path: Launcher/installer/installer.iss
+          options: /O+
+
+      - name: Stage installer
+        shell: pwsh
+        run: Copy-Item "Launcher/installer/KyberLauncherInstaller.exe" "$env:GITHUB_WORKSPACE/KyberLauncherInstaller.exe" -Force
+
+      - name: Upload launcher artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyber-launcher-windows-x64
+          path: |
+            kyber-launcher-windows-x64.zip
+            KyberLauncherInstaller.exe
+          if-no-files-found: error
+
+  module-windows:
+    name: Module (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Enable long paths
+        run: git config --system core.longpaths true
+
+      - name: Install Bazelisk
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest "https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-windows-amd64.exe" -OutFile "C:\bazel.exe"
+
+      - name: Build module
+        working-directory: ./Module
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & C:\bazel.exe --output_user_root="C:\bz" build --config=release Kyber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Download runtime dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = "$env:GITHUB_WORKSPACE\_work"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          Invoke-WebRequest "https://s3.kyber.gg/artifacts/kyber-depends.zip" -OutFile "$work\depends.zip"
+          Expand-Archive "$work\depends.zip" -DestinationPath $work -Force
+          Copy-Item "$env:GITHUB_WORKSPACE\Module\bazel-bin\Kyber.dll" "$work\Kyber.dll" -Force
+          Compress-Archive -Path "$work\*" -DestinationPath "$env:GITHUB_WORKSPACE\kyber-module-windows-x64.zip" -Force
+
+      - name: Upload module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyber-module-windows-x64
+          path: kyber-module-windows-x64.zip
+          if-no-files-found: error
+
+  cli:
+    name: CLI (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+            artifact: kyber-cli-windows-x64.zip
+            artifact_name: kyber-cli-windows-x64
+          - os: ubuntu-latest
+            label: Linux
+            artifact: kyber-cli-linux-x64.zip
+            artifact_name: kyber-cli-linux-x64
+
+    env:
+      working-directory: ./CLI
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev pkg-config zip
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-04-06
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./CLI/rust -> target"
+          shared-key: ${{ runner.os }}-cli-rust-deps
+          cache-on-failure: true
+
+      - name: Setup Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: beta
+          cache: true
+
+      - name: Install Dart tools
+        run: |
+          dart pub global activate protoc_plugin 25.0.0
+          cargo install flutter_rust_bridge_codegen --version 2.11.1
+
+      - name: Add Dart and Cargo tools to PATH (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Add Dart and Cargo tools to PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "$env:LOCALAPPDATA\Pub\Cache\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Dart dependencies
+        working-directory: ${{ env.working-directory }}
+        run: |
+          flutter pub get
+          flutter pub upgrade
+
+      - name: Create generated folders
+        shell: bash
+        run: |
+          mkdir -p CLI/lib/gen
+          mkdir -p Packages/kyber/lib/gen
+
+      - name: Generate FRB bindings
+        working-directory: ${{ env.working-directory }}
+        run: flutter_rust_bridge_codegen generate
+
+      - name: Build Rust library
+        working-directory: ./CLI/rust
+        run: cargo build --release
+
+      - name: Generate proto bindings
+        run: |
+          protoc --proto_path=Module --dart_out=grpc:Packages/kyber/lib/gen ./Module/Proto/kyber_common.proto ./Module/Proto/kyber_api.proto ./Module/Proto/kyber_interface.proto ./Module/Proto/mod_bridge.proto
+
+      - name: Resolve workspace dependencies
+        run: flutter pub get
+
+      - name: Generate collection code
+        working-directory: ./Packages/kyber_collection
+        run: dart run build_runner build
+
+      - name: Generate CLI code
+        working-directory: ${{ env.working-directory }}
+        run: dart run build_runner build
+
+      - name: Install Dart dependencies again
+        working-directory: ${{ env.working-directory }}
+        run: |
+          flutter pub upgrade
+          flutter pub get
+
+      - name: Build CLI (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.working-directory }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build\cli\windows_x64\bundle\bin | Out-Null
+          dart compile exe bin/kyber_cli.dart -o build/cli/windows_x64/bundle/bin/kyber_cli.exe
+
+      - name: Download Maxima (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = "$env:GITHUB_WORKSPACE\_work"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          Invoke-WebRequest "https://s3.kyber.gg/artifacts/maxima-win64.zip" -OutFile "$work\maxima.zip"
+          Expand-Archive "$work\maxima.zip" -DestinationPath $work -Force
+
+      - name: Assemble CLI (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.working-directory }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = "build\cli\windows_x64\bundle\bin"
+          $work = "$env:GITHUB_WORKSPACE\_work"
+          Copy-Item "$work\maxima-service.exe" "$bin\maxima-service.exe" -Force
+          Copy-Item "$work\maxima-bootstrap.exe" "$bin\maxima-bootstrap.exe" -Force
+          Copy-Item "rust\target\release\rust_lib.dll" "$bin\rust_lib.dll" -Force
+          Compress-Archive -Path "$bin\*" -DestinationPath "$env:GITHUB_WORKSPACE\kyber-cli-windows-x64.zip" -Force
+
+      - name: Build CLI (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.working-directory }}
+        run: |
+          mkdir -p build/cli/linux_x64/bundle/bin
+          dart compile exe bin/kyber_cli.dart -o build/cli/linux_x64/bundle/bin/kyber_cli
+
+      - name: Download Maxima (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p _work
+          curl -fsSL https://s3.kyber.gg/artifacts/maxima-linux64.zip -o _work/maxima.zip
+          unzip -o _work/maxima.zip -d _work
+          curl -fsSL https://s3.kyber.gg/artifacts/github-ci/wine-helper.exe -o _work/wine-helper.exe
+
+      - name: Assemble CLI (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bin=CLI/build/cli/linux_x64/bundle/bin
+          cp _work/maxima-bootstrap "$bin/maxima-bootstrap"
+          cp _work/wine-helper.exe "$bin/wine-helper.exe"
+          cp CLI/rust/target/release/librust_lib.so "$bin/librust_lib.so"
+          chmod +x "$bin/kyber_cli" "$bin/maxima-bootstrap"
+          (cd "$bin" && zip -r "$GITHUB_WORKSPACE/kyber-cli-linux-x64.zip" .)
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  api:
+    name: API (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: API/go.mod
+          cache-dependency-path: API/go.sum
+
+      - name: Setup Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Install Go protoc plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build API
+        working-directory: ./API
+        run: |
+          ./scripts/gen-proto.sh
+          CGO_ENABLED=0 go build -ldflags="-s -w" -o kyber-api ./cmd/server
+
+      - name: Upload API artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyber-api-linux-x64
+          path: API/kyber-api
+          if-no-files-found: error
+
+  proxy:
+    name: Proxy (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential protobuf-compiler pkg-config libssl-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-04-06
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./Proxy -> target"
+          shared-key: ${{ runner.os }}-proxy-rust-deps
+          cache-on-failure: true
+
+      - name: Build Proxy
+        working-directory: ./Proxy
+        run: cargo build --release
+
+      - name: Package Proxy
+        run: |
+          cp Proxy/target/release/kyber_proxy kyber-proxy-linux-x64
+          chmod +x kyber-proxy-linux-x64
+
+      - name: Upload Proxy artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyber-proxy-linux-x64
+          path: kyber-proxy-linux-x64
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - launcher-windows
+      - module-windows
+      - cli
+      - api
+      - proxy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

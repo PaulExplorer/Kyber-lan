@@ -43,6 +43,7 @@ void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 
     if (!g_program->m_server->m_onlineMode)
     {
+        message->isSpectator = m_spectator;
         return;
     }
 

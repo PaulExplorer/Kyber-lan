@@ -48,6 +48,11 @@ void ServerManagementAPI::Connect(const std::string& serverId)
 
 void ServerManagementAPI::Send(const ServerManagementAPIEvent& event)
 {
+    if (g_program != nullptr && g_program->m_server != nullptr && !g_program->m_server->m_onlineMode)
+    {
+        return;
+    }
+
     {
         auto queueGuard = m_writeQueue.Lock();
         queueGuard->push(event);
