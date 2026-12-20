@@ -64,7 +64,11 @@ dependencies:
   graphql_flutter: ^5.2.0-beta.8
   grpc: ^5.0.0
   hive_ce: ^2.19.3
-  hive_ce_flutter: ^2.3.4
+  # 2.6.x runs a Windows native-assets build hook (hive_ce_flutter's crc32.c)
+  # through native_toolchain_c 0.19.2, which fails on Dart 3.15+ with
+  # "RangeError (length): Invalid value: Only valid value is 0: 1".
+  # Stay on 2.5.x until native_toolchain_c >= 0.19.7 can be resolved.
+  hive_ce_flutter: '>=2.3.4 <2.6.0'
   html: ^0.15.4
   jiffy: ^6.2.1
   json_annotation: ^4.12.0
