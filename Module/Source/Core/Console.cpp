@@ -18,6 +18,7 @@
 
 #include <EASTL/fixed_map.h>
 
+#include <algorithm>
 #include <iostream>
 
 using namespace fastdelegate;
@@ -62,6 +63,127 @@ void ConsoleRegistry_registerInstanceMethod(FastDelegate1<ConsoleContext&, void>
 void RestartCommand(ConsoleContext& cc)
 {
     Server_setCompleted();
+}
+
+// The engine/SDK exposes no dedicated "start game" entry point: a round
+// begins as soon as the level loads. Starting a game therefore reloads the
+// current level, which is the closest available equivalent (fresh round).
+void StartGameCommand(ConsoleContext& cc)
+{
+    if (!g_program->m_server->IsRunning())
+    {
+        cc << "This is a server command, and you aren't running a server!";
+        return;
+    }
+
+    if (g_program->m_server->m_currentLevel.empty())
+    {
+        cc << "No level is currently loaded to start";
+        return;
+    }
+
+    KYBER_LOG(Info, "[Console] Starting game by reloading level " << g_program->m_server->m_currentLevel << " (" << g_program->m_server->m_currentMode << ")");
+    g_program->m_server->LoadNextLevel(g_program->m_server->m_currentLevel.c_str(), g_program->m_server->m_currentMode.c_str());
+    cc << "Started game on " << g_program->m_server->m_currentLevel;
+}
+
+// The SDK exposes no match-timer handle. The only engine pause flag is
+// ClientSettings.PauseGameOnStartUp, so toggling the timer flips that flag
+// (and logs it) as the best available equivalent.
+void ToggleTimerCommand(ConsoleContext& cc)
+{
+    if (!g_program->m_server->IsRunning())
+    {
+        cc << "This is a server command, and you aren't running a server!";
+        return;
+    }
+
+    ClientSettings* clientSettings = Settings<ClientSettings>("Client");
+    if (clientSettings == nullptr)
+    {
+        cc << "Client settings are not available";
+        return;
+    }
+
+    clientSettings->PauseGameOnStartUp = !clientSettings->PauseGameOnStartUp;
+    KYBER_LOG(Info, "[Console] Toggled PauseGameOnStartUp to " << clientSettings->PauseGameOnStartUp);
+    cc << "Timer pause flag set to " << clientSettings->PauseGameOnStartUp;
+}
+
+void KickPlayerCommand(ConsoleContext& cc)
+{
+    if (!g_program->m_server->IsRunning())
+    {
+        cc << "This is a server command, and you aren't running a server!";
+        return;
+    }
+
+    std::istringstream stream(cc.rawArguments);
+    uint64_t id = 0;
+    stream >> id;
+    std::string reason;
+    std::getline(stream, reason);
+    while (!reason.empty() && reason.front() == ' ')
+    {
+        reason.erase(reason.begin());
+    }
+    if (reason.empty())
+    {
+        reason = "Kicked by host";
+    }
+
+    ServerPlayer* player = g_program->m_server->m_playerManager->GetPlayerOrSpectator(id);
+    if (player == nullptr)
+    {
+        cc << "Couldn't find player " << id;
+        return;
+    }
+
+    std::string playerName = player->m_name;
+    g_program->m_server->KickPlayer(player, reason.c_str());
+    cc << "Kicked " << playerName << " (" << id << ")";
+}
+
+void BanPlayerCommand(ConsoleContext& cc)
+{
+    if (!g_program->m_server->IsRunning())
+    {
+        cc << "This is a server command, and you aren't running a server!";
+        return;
+    }
+
+    std::istringstream stream(cc.rawArguments);
+    uint64_t id = 0;
+    stream >> id;
+    std::string reason;
+    std::getline(stream, reason);
+    while (!reason.empty() && reason.front() == ' ')
+    {
+        reason.erase(reason.begin());
+    }
+    if (reason.empty())
+    {
+        reason = "Banned by host";
+    }
+
+    ServerPlayer* player = g_program->m_server->m_playerManager->GetPlayerOrSpectator(id);
+    if (player == nullptr)
+    {
+        cc << "Couldn't find player " << id;
+        return;
+    }
+
+    // Offline there are no online accounts to ban by ID, so bans are kept
+    // by player name for the duration of the server session.
+    std::string playerName = player->m_name;
+    auto& bannedNames = g_program->m_server->m_bannedLanPlayerNames;
+    if (std::find(bannedNames.begin(), bannedNames.end(), playerName) == bannedNames.end())
+    {
+        bannedNames.push_back(playerName);
+    }
+
+    g_program->m_server->KickPlayer(player, reason.c_str());
+    cc << "Banned " << playerName << " (" << id << ") for this server session";
 }
 
 void LoadLevelCommand(ConsoleContext& cc)
@@ -755,6 +877,10 @@ Console::Console()
     MemoryUtils::Patch(HOOK_OFFSET(0x1401D0D5B), (void*)ptch, sizeof(ptch));
 
     RegisterConsoleCommand(&RestartCommand, "Restart");
+    RegisterConsoleCommand(&StartGameCommand, "startgame");
+    RegisterConsoleCommand(&ToggleTimerCommand, "ToggleTimer");
+    RegisterConsoleCommand(&KickPlayerCommand, "KickPlayer");
+    RegisterConsoleCommand(&BanPlayerCommand, "BanPlayer");
     RegisterConsoleCommand(&LoadLevelCommand, "LoadLevel", "<level> <mode>");
     RegisterConsoleCommand(&LoadSPLevelCommand, "LoadSPLevel", "<level> <startPoint> <initialSubLevel>");
     RegisterConsoleCommand(&LoadSPLevel2Command, "LoadSPLevel2");

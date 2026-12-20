@@ -40,7 +40,8 @@ class _ServerSettingsBoxState extends State<ServerSettingsBox> {
       },
       onChanged: () async {
         final state = context.read<ModerationCubit>().state;
-        if (!state.selected && state.id == null) {
+        if (!state.selected &&
+            (state.id == null || (state.lanMode && state.id!.isEmpty))) {
           Preferences.hostServer.name =
               hostingForm.currentState?.fields['serverName']?.value as String;
           Preferences.hostServer.description =

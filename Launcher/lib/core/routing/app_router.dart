@@ -58,7 +58,7 @@ void onUriChanged(Uri uri) {
 }
 
 int _getRouterIndex(Uri? uri) {
-  switch (uri?.toString()) {
+  switch (uri?.path) {
     case '/home':
       return 0;
     case '/server_host':
@@ -319,6 +319,7 @@ final router = GoRouter(
                   initialPage: state.uri.queryParameters['page'] != null
                       ? int.tryParse(state.uri.queryParameters['page']!)
                       : null,
+                  lanMode: state.uri.queryParameters['lan'] == '1',
                 ),
               ),
             );

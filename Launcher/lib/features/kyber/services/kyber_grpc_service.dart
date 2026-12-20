@@ -70,9 +70,11 @@ class LauncherService extends LauncherCommonServiceBase {
 
     Logger.root.info('Server joined notification received');
 
-    if (serverId == null) {
-      Logger.root.warning(
-        'Server joined notification received but server ID is null',
+    if (serverId == null || serverId.isEmpty) {
+      // LAN sessions have no online server id, so there is no online party
+      // state to notify.
+      Logger.root.info(
+        'Server joined notification received without an online server ID',
       );
       return Future.value(Empty());
     }
@@ -109,7 +111,8 @@ class LauncherService extends LauncherCommonServiceBase {
     final stateCubit = context.read<SessionCubit>()..leaveGame();
 
     final kyberStatus = context.read<KyberStatusCubit>().state;
-    if (kyberStatus is KyberStatusHosting) {
+    if (kyberStatus is KyberStatusHosting &&
+        kyberStatus.server?.id.isNotEmpty == true) {
       await stateCubit.cancelJoinGame();
     }
 

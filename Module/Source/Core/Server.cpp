@@ -13,6 +13,7 @@
 #include <Utilities/StringUtils.h>
 #include <Entity/KyberSettings.h>
 
+#include <algorithm>
 #include <fstream>
 #include <stdlib.h>
 #include <ws2tcpip.h>
@@ -217,6 +218,7 @@ void Server::Start(const ServerCreationInfo& info, bool changeState)
     //serverSettings->ServerPassword = StringUtils::CopyWithArena(info.password.c_str());
 
     m_creationInfo = info;
+    m_bannedLanPlayerNames.clear();
 
     g_program->m_server->Register(true);
 
@@ -648,8 +650,81 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
 
     if (!g_program->m_server->m_onlineMode)
     {
-        KYBER_LOG(Info, "[Server] " << message->playerName << " joined (Spectator: " << message->isSpectator << ")");
-        return trampoline(inst, message);
+        Server* server = g_program->m_server;
+        std::string playerName = message->playerName != nullptr ? message->playerName : "";
+        bool isLocalHost = false;
+        std::string presentedPassword;
+
+        // Offline clients present the LAN server password (if any) through
+        // the join token: "KyberAuthentication:<password>\n<playerName>".
+        // The host joining its own server is marked with "KyberHost:" so it
+        // is never treated as a remote player.
+        static const std::string hostPrefix = "KyberHost:";
+        static const std::string authPrefix = "KyberAuthentication:";
+        if (playerName.rfind(hostPrefix, 0) == 0)
+        {
+            isLocalHost = true;
+            playerName = playerName.substr(hostPrefix.size());
+        }
+        else if (playerName.rfind(authPrefix, 0) == 0)
+        {
+            std::string rest = playerName.substr(authPrefix.size());
+            size_t separator = rest.find('\n');
+            if (separator != std::string::npos)
+            {
+                presentedPassword = rest.substr(0, separator);
+                playerName = rest.substr(separator + 1);
+            }
+            else
+            {
+                presentedPassword = rest;
+                playerName = "";
+            }
+        }
+
+        if (!isLocalHost)
+        {
+            const std::string requiredPassword =
+                server->m_creationInfo.has_value() ? server->m_creationInfo->password : "";
+            if (!requiredPassword.empty() && presentedPassword != requiredPassword)
+            {
+                KYBER_LOG(Warning, "[Server] Kicking '" << playerName << "' for invalid LAN server password");
+                inst->SafeDisconnect("Invalid server password.");
+                return false;
+            }
+        }
+
+        if (std::find(server->m_bannedLanPlayerNames.begin(), server->m_bannedLanPlayerNames.end(), playerName) !=
+            server->m_bannedLanPlayerNames.end())
+        {
+            KYBER_LOG(Warning, "[Server] Kicking banned LAN player '" << playerName << "'");
+            inst->SafeDisconnect("You are banned from this server.");
+            return false;
+        }
+
+        message->playerName = StringUtils::CopyWithArena(playerName);
+        KYBER_LOG(Info, "[Server] " << playerName << " joined (Spectator: " << message->isSpectator << ")");
+        bool result = trampoline(inst, message);
+
+        ServerPlayer* player = inst->GetPlayer();
+        if (player != nullptr)
+        {
+            // Mirror the online path: without an ID here every LAN player
+            // would share onlineId 0, breaking team swaps/kicks by ID.
+            static uint64_t s_nextLanPlayerId = 1;
+            player->m_onlineId.m_nativeData = s_nextLanPlayerId++;
+            memset(player->m_onlineId.m_id, 0, sizeof(OnlineId::m_id));
+            strncpy(player->m_onlineId.m_id, player->m_name, sizeof(OnlineId::m_id) - 1);
+
+            server->InitializePlayer(player);
+
+            if (g_program->m_scriptManager != nullptr)
+            {
+                g_program->m_scriptManager->GetEventManager().Fire("ServerPlayer:Joined", player);
+            }
+        }
+
+        return result;
     }
 
     // TODO: Read KyberAuthentication join token's payload to print the userId of the player joining

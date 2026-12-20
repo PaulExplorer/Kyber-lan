@@ -131,6 +131,9 @@ public:
     void* m_serverInstance;
 
     std::optional<ServerCreationInfo> m_creationInfo;
+    // Player names banned for the current LAN server session (no online
+    // accounts to ban by ID when offline).
+    std::vector<std::string> m_bannedLanPlayerNames;
     std::string m_serverId;
     bool m_onlineMode;
 

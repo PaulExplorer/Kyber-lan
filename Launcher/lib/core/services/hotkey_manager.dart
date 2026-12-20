@@ -48,10 +48,6 @@ class HotKeyService {
       return;
     }
 
-    final servers = await sl
-        .get<KyberGRPCService>()
-        .serverManagementClient
-        .moderatedServers(Empty());
     final state = await sl
         .get<MaximaGameInstance>()
         .clientService
@@ -68,20 +64,33 @@ class HotKeyService {
       return;
     }
 
-    // Open the normal ingame panel for non moderators
-    if (!servers.servers.map((s) => s.id).contains(id)) {
-      final currentRoute = router
-          .routerDelegate
-          .currentConfiguration
-          .last
-          .matchedLocation
-          .split('?')
-          .first;
-      if (currentRoute == '/ingame') {
+    // Local/LAN sessions do not have an online server ID.
+    if (id.isEmpty) {
+      if (state.hasServer()) {
+        _logger.info('LAN hosting hotkey pressed');
+        await windowManager.focus();
+        await router.goNamed(
+          'server_host',
+          queryParameters: {'lan': '1'},
+        );
+        await navigatorKey.currentContext!
+            .read<ModerationCubit>()
+            .selectLocalServer();
         return;
       }
 
-      await router.push('/ingame');
+      await _openIngamePanel();
+      return;
+    }
+
+    final servers = await sl
+        .get<KyberGRPCService>()
+        .serverManagementClient
+        .moderatedServers(Empty());
+
+    // Open the normal ingame panel for non moderators
+    if (!servers.servers.map((s) => s.id).contains(id)) {
+      await _openIngamePanel();
       return;
     }
 
@@ -92,5 +101,20 @@ class HotKeyService {
     await navigatorKey.currentContext!.read<ModerationCubit>().selectServer(
       serverId: id,
     );
+  }
+
+  static Future<void> _openIngamePanel() async {
+    final currentRoute = router
+        .routerDelegate
+        .currentConfiguration
+        .last
+        .matchedLocation
+        .split('?')
+        .first;
+    if (currentRoute == '/ingame') {
+      return;
+    }
+
+    await router.push('/ingame');
   }
 }

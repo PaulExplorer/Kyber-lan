@@ -6,6 +6,7 @@ import 'package:grpc/grpc.dart';
 import 'package:kyber/gen/Proto/kyber_common.pb.dart';
 import 'package:kyber/kyber.dart' hide ServerMod;
 import 'package:kyber_launcher/core/config/colors.dart';
+import 'package:kyber_launcher/core/services/app_settings.dart';
 import 'package:kyber_launcher/core/services/image_helper.dart';
 import 'package:kyber_launcher/core/services/notification_service.dart';
 import 'package:kyber_launcher/features/map_rotation/models/map_rotation_entry.dart';
@@ -177,7 +178,11 @@ class SettingsBoxHeader extends StatelessWidget {
                 widthFactor: 0.8,
                 child: KyberFormInputField(
                   name: 'serverName',
-                  initialValue: state.selected ? state.server?.name : null,
+                  initialValue: state.lanMode
+                      ? Preferences.hostServer.name
+                      : state.selected
+                      ? state.server?.name
+                      : null,
                   validator: FormBuilderValidators.compose([
                     FormBuilderValidators.required(),
                     FormBuilderValidators.minLength(3),
@@ -210,7 +215,11 @@ class SettingsBoxHeader extends StatelessWidget {
                   return Row(
                     children: [
                       KyberButton(
-                        text: state.selected ? 'UPDATE SERVER' : 'START SERVER',
+                        text: state.selected
+                            ? (state.lanMode
+                                  ? 'RELAUNCH SERVER'
+                                  : 'UPDATE SERVER')
+                            : 'START SERVER',
                         onPressed: () async {
                           final form = hostingForm.currentState!;
                           if (!form.saveAndValidate()) {
@@ -223,7 +232,12 @@ class SettingsBoxHeader extends StatelessWidget {
                             return;
                           }
 
-                          if (state.selected) {
+                          final moderationState = context
+                              .read<ModerationCubit>()
+                              .state;
+                          final lanMode = moderationState.lanMode;
+
+                          if (state.selected && !lanMode) {
                             await sl
                                 .get<KyberGRPCService>()
                                 .serverBrowserClient
@@ -242,7 +256,9 @@ class SettingsBoxHeader extends StatelessWidget {
                             return;
                           }
 
-                          await uploadHashes(context);
+                          if (!lanMode) {
+                            await uploadHashes(context);
+                          }
 
                           final mapRotation = context
                               .read<MapRotationCubit>()
@@ -291,14 +307,18 @@ class SettingsBoxHeader extends StatelessWidget {
                           }
 
                           try {
-                            final sessionState = context.read<SessionCubit>().state;
-                            final isInParty = sessionState is InParty;
-                            if (isInParty && !sessionState.isLeader()) {
-                              NotificationService.warning(
-                                message:
-                                    'Only the party leader can join a server!',
-                              );
-                              return;
+                            if (!lanMode) {
+                              final sessionState = context
+                                  .read<SessionCubit>()
+                                  .state;
+                              final isInParty = sessionState is InParty;
+                              if (isInParty && !sessionState.isLeader()) {
+                                NotificationService.warning(
+                                  message:
+                                      'Only the party leader can join a server!',
+                                );
+                                return;
+                              }
                             }
 
                             final startRequest = StartServerRequest(
@@ -308,6 +328,38 @@ class SettingsBoxHeader extends StatelessWidget {
                               maxPlayers: form.value['maxPlayers'] as int?,
                               mapRotation: mapRotation,
                             );
+
+                            final initialCommands = <String>[];
+
+                            if (form.value['friendlyFire'] as bool? ?? false) {
+                              initialCommands.add(
+                                'SyncedGame.EnableFriendlyFire 1',
+                              );
+                            }
+
+                            final healthRegen =
+                                form.value['healthRegeneration'] as bool? ??
+                                !(form.value['disableRegeneration'] as bool? ??
+                                    false);
+                            if (!healthRegen) {
+                              initialCommands.add(
+                                'SyncedGame.DisableRegenerateHealth 1',
+                              );
+                            }
+
+                            if (lanMode) {
+                              await MaximaHelper.requestGameLaunch(
+                                context,
+                                initializeRequest: InitializeRequest(
+                                  startServer: startRequest,
+                                  startupCommands: initialCommands,
+                                ),
+                                modCollection: collection,
+                                showCollectionSelector: false,
+                                lanMode: true,
+                              );
+                              return;
+                            }
 
                             await sl
                                 .get<KyberGRPCService>()
@@ -324,23 +376,6 @@ class SettingsBoxHeader extends StatelessWidget {
                                     statsSource: .KYBER,
                                   ),
                                 );
-
-                            final initialCommands = <String>[];
-
-                            if (form.value['friendlyFire'] as bool? ?? false) {
-                              initialCommands.add(
-                                'SyncedGame.EnableFriendlyFire 1',
-                              );
-                            }
-
-                            final healthRegen =
-                                form.value['healthRegeneration'] as bool? ??
-                                true;
-                            if (!healthRegen) {
-                              initialCommands.add(
-                                'SyncedGame.DisableRegenerateHealth 1',
-                              );
-                            }
 
                             if (sl.isRegistered<MaximaGameInstance>()) {
                               if (initialCommands.isNotEmpty) {

@@ -32,7 +32,19 @@ ServerUnaryReactor* CommonInterfaceService::GetInfo(
         server->mutable_levelsetup()->set_map(g_program->m_server->m_currentLevel);
         server->mutable_levelsetup()->set_mode(g_program->m_server->m_currentMode);
 
-        server->set_maprotationindex(0);
+        {
+            const auto entries = g_program->m_server->m_mapRotation.GetList();
+            if (!entries.empty())
+            {
+                const uint16_t index = g_program->m_server->m_mapRotation.GetIndex();
+                // GetIndex() has already advanced past the entry currently
+                // being played (and equals the rotation size after the last
+                // entry), so step back one entry and normalize.
+                const uint16_t currentIndex =
+                    index == 0 ? 0 : static_cast<uint16_t>((index - 1) % entries.size());
+                server->set_maprotationindex(currentIndex);
+            }
+        }
 
         for (ServerPlayer* player : g_program->m_server->m_playerManager->m_players)
         {

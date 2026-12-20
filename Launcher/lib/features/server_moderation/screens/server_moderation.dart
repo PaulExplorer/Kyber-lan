@@ -43,6 +43,37 @@ class _ServerModerationState extends State<ServerModeration> {
         }
 
         if (widget.selectedPage == 1) {
+          if (state.lanMode) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                KyberHeader(
+                  sections: [
+                    ExpandedHeaderSection(
+                      children: [Text('LAN SERVER'.toUpperCase())],
+                    ),
+                  ],
+                ),
+                const ContainerSeparator(),
+                const Expanded(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text(
+                        'This is a local LAN server. Online moderation, '
+                        'moderator lists and bans are not available.\n\n'
+                        'Use the Moderate tab for the live console and player '
+                        'teams, or the host settings panel to change server '
+                        'settings and relaunch.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
+
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -892,92 +923,97 @@ class _TeamContainerState extends State<_TeamContainer> {
                                       size: 17,
                                     ),
                                   ),
-                                  const SizedBox(width: 5),
-                                  KyberTooltip(
-                                    message: 'Kick player'.toUpperCase(),
-                                    child: CustomSvgButton(
-                                      onPressed: () async {
-                                        final reason =
-                                            await showKyberDialog<String?>(
-                                              context: context,
-                                              builder: (_) =>
-                                                  const ModerationInputDialog(),
-                                            );
-                                        if (reason == null) {
-                                          return;
-                                        }
+                                  ...[
+                                    const SizedBox(width: 5),
+                                    KyberTooltip(
+                                      message: 'Kick player'.toUpperCase(),
+                                      child: CustomSvgButton(
+                                        onPressed: () async {
+                                          final reason =
+                                              await showKyberDialog<String?>(
+                                                context: context,
+                                                builder: (_) => const ModerationInputDialog(),
+                                              );
+                                          if (reason == null) {
+                                            return;
+                                          }
 
-                                        await context
-                                            .read<ModerationCubit>()
-                                            .kickPlayer(
-                                              player.id,
-                                              reason: reason,
-                                            )
-                                            .onError((error, stackTrace) {
-                                              if (error is GrpcError) {
-                                                NotificationService.showNotification(
-                                                  message: error.message!,
-                                                  severity:
-                                                      InfoBarSeverity.error,
-                                                );
-                                              } else {
-                                                NotificationService.showNotification(
-                                                  message: 'An error occurred',
-                                                  severity:
-                                                      InfoBarSeverity.error,
-                                                );
-                                                Logger.root.severe(
-                                                  'Error kicking player',
-                                                  error,
-                                                  stackTrace,
-                                                );
-                                              }
-                                            });
-                                      },
-                                      path: Assets.icons.kblKick.path,
-                                      hoverColor: Colors.black,
-                                      color: hovered ? kButtonBorder : null,
-                                      size: 17,
+                                          await context
+                                              .read<ModerationCubit>()
+                                              .kickPlayer(
+                                                player.id,
+                                                reason: reason,
+                                              )
+                                              .onError((error, stackTrace) {
+                                                if (error is GrpcError) {
+                                                  NotificationService.showNotification(
+                                                    message: error.message!,
+                                                    severity:
+                                                        InfoBarSeverity.error,
+                                                  );
+                                                } else {
+                                                  NotificationService.showNotification(
+                                                    message:
+                                                        'An error occurred',
+                                                    severity:
+                                                        InfoBarSeverity.error,
+                                                  );
+                                                  Logger.root.severe(
+                                                    'Error kicking player',
+                                                    error,
+                                                    stackTrace,
+                                                  );
+                                                }
+                                              });
+                                        },
+                                        path: Assets.icons.kblKick.path,
+                                        hoverColor: Colors.black,
+                                        color: hovered ? kButtonBorder : null,
+                                        size: 17,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  KyberTooltip(
-                                    message: 'Ban player'.toUpperCase(),
-                                    child: CustomSvgButton(
-                                      onPressed: () async {
-                                        final result = await showKyberDialog(
-                                          context: context,
-                                          builder: (_) => BlocProvider.value(
-                                            value: context
-                                                .read<ModerationCubit>(),
-                                            child: ModerationBanDialog(
-                                              player: player,
+                                    const SizedBox(width: 5),
+                                    KyberTooltip(
+                                      message: 'Ban player'.toUpperCase(),
+                                      child: CustomSvgButton(
+                                        onPressed: () async {
+                                          final result = await showKyberDialog(
+                                            context: context,
+                                            builder: (_) => BlocProvider.value(
+                                              value: context
+                                                  .read<ModerationCubit>(),
+                                              child: ModerationBanDialog(
+                                                player: player,
+                                              ),
                                             ),
-                                          ),
-                                        );
-                                      },
-                                      path: Assets.icons.kblBan.path,
-                                      hoverColor: Colors.black,
-                                      color: hovered ? kButtonBorder : null,
-                                      size: 17,
+                                          );
+                                        },
+                                        path: Assets.icons.kblBan.path,
+                                        hoverColor: Colors.black,
+                                        color: hovered ? kButtonBorder : null,
+                                        size: 17,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  if ((!state.moderators.contains(player) &&
-                                          state.server?.creatorId !=
-                                              player.id) &&
-                                      context
-                                              .read<MaximaCubit>()
-                                              .state
-                                              .servicePlayer
-                                              ?.id ==
-                                          state.server?.creatorId)
-                                    _ModeratorWidget(state, hovered, player),
+                                    const SizedBox(width: 5),
+                                    if (!state.lanMode && (!state.moderators
+                                                .contains(player) &&
+                                            state.server?.creatorId !=
+                                                player.id) &&
+                                        context
+                                                .read<MaximaCubit>()
+                                                .state
+                                                .servicePlayer
+                                                ?.id ==
+                                            state.server?.creatorId)
+                                      _ModeratorWidget(state, hovered, player),
+                                  ],
                                 ],
                               ),
                             ),
-                            if (state.moderators.contains(player) ||
-                                state.server?.creatorId == player.id) ...[
+                            if (!state.lanMode &&
+                                (state.moderators.contains(player) ||
+                                    state.server?.creatorId ==
+                                        player.id)) ...[
                               _ModeratorWidget(state, hovered, player),
                             ],
                           ],

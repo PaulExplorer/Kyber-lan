@@ -44,6 +44,26 @@ void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
     if (!g_program->m_server->m_onlineMode)
     {
         message->isSpectator = m_spectator;
+
+        if (message->playerName != nullptr)
+        {
+            if (!m_joining && g_program->m_server->m_runningHosted)
+            {
+                // Local host joining its own server: mark the connection so
+                // the server does not treat the host as a remote player
+                // (e.g. for LAN server password enforcement).
+                std::string markedName = "KyberHost:" + std::string(message->playerName);
+                message->playerName = StringUtils::CopyWithArena(markedName);
+            }
+            else if (!m_joinToken.empty())
+            {
+                // LAN server password is presented through the join token:
+                // "KyberAuthentication:<password>\n<playerName>".
+                std::string encodedName = "KyberAuthentication:" + m_joinToken + "\n" + std::string(message->playerName);
+                message->playerName = StringUtils::CopyWithArena(encodedName);
+            }
+        }
+
         return;
     }
 

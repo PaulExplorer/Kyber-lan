@@ -12,8 +12,6 @@ import 'package:kyber_launcher/shared/ui/dialog/kyber_dialog.dart';
 import 'package:kyber_launcher/shared/ui/elements/kyber_input.dart';
 import 'package:kyber_launcher/shared/ui/elements/kyber_tab_bar.dart';
 
-const _defaultMap = 'S5_1/Levels/MP/Geonosis_01/Geonosis_01';
-const _defaultMode = 'HeroesVersusVillains';
 const _defaultLanPort = 25200;
 
 class LanPlayDialog extends StatefulWidget {
@@ -26,15 +24,10 @@ class LanPlayDialog extends StatefulWidget {
 class _LanPlayDialogState extends State<LanPlayDialog> {
   int _selectedTab = 0;
 
-  // Host fields
-  String _serverName = 'LAN Server';
-  String _map = _defaultMap;
-  String _mode = _defaultMode;
-  String _maxPlayers = '40';
-
   // Join fields
   String _hostIp = '';
   String _port = '$_defaultLanPort';
+  String _password = '';
 
   String? _error;
   List<String> _localIps = const [];
@@ -80,28 +73,8 @@ class _LanPlayDialogState extends State<LanPlayDialog> {
   }
 
   void _hostGame() {
-    final name = _serverName.trim().isEmpty
-        ? 'LAN Server'
-        : _serverName.trim();
-    final map = _map.trim().isEmpty ? _defaultMap : _map.trim();
-    final mode = _mode.trim().isEmpty ? _defaultMode : _mode.trim();
-    final parsedMaxPlayers = int.tryParse(_maxPlayers.trim()) ?? 40;
-    final maxPlayers = parsedMaxPlayers < 1
-        ? 1
-        : parsedMaxPlayers > 40
-        ? 40
-        : parsedMaxPlayers;
-
-    setState(() => _error = null);
-    _launch(
-      InitializeRequest(
-        startServer: StartServerRequest(
-          name: name,
-          maxPlayers: maxPlayers,
-          mapRotation: [LevelSetup(map: map, mode: mode)],
-        ),
-      ),
-    );
+    Navigator.of(context).pop();
+    router.go('/server_host?lan=1');
   }
 
   void _joinGame() {
@@ -125,7 +98,9 @@ class _LanPlayDialogState extends State<LanPlayDialog> {
           ip: ip,
           port: port,
           spectate: false,
-          joinToken: '',
+          // The LAN server password (if any) is presented through the join
+          // token; the module checks it against the hosting password.
+          joinToken: _password.trim(),
         ),
       ),
     );
@@ -139,12 +114,14 @@ class _LanPlayDialogState extends State<LanPlayDialog> {
         const Text('HOST A LAN GAME'),
         const SizedBox(height: 6),
         const Text(
+          'Open the Host page to configure your map rotation, mods, server '
+          'settings and in-game controls, then launch your LAN server.\n\n'
           'Other players on your local network can connect to your IP on '
           'port $_defaultLanPort. Mods are supported but must match on every '
           'client.',
           style: TextStyle(color: kWhiteColor, fontSize: 12),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Row(
           children: [
             const Text('YOUR LAN IP: '),
@@ -158,37 +135,6 @@ class _LanPlayDialogState extends State<LanPlayDialog> {
           ],
         ),
         const SizedBox(height: 12),
-        const Text('SERVER NAME'),
-        const SizedBox(height: 4),
-        KyberInput(
-          initialValue: _serverName,
-          placeholder: 'Server name',
-          onChanged: (value) => _serverName = value,
-        ),
-        const SizedBox(height: 10),
-        const Text('MAP'),
-        const SizedBox(height: 4),
-        KyberInput(
-          initialValue: _map,
-          placeholder: 'Map identifier',
-          onChanged: (value) => _map = value,
-        ),
-        const SizedBox(height: 10),
-        const Text('MODE'),
-        const SizedBox(height: 4),
-        KyberInput(
-          initialValue: _mode,
-          placeholder: 'Game mode',
-          onChanged: (value) => _mode = value,
-        ),
-        const SizedBox(height: 10),
-        const Text('MAX PLAYERS'),
-        const SizedBox(height: 4),
-        KyberInput(
-          initialValue: _maxPlayers,
-          placeholder: 'Max players',
-          onChanged: (value) => _maxPlayers = value,
-        ),
       ],
     );
   }
@@ -220,6 +166,15 @@ class _LanPlayDialogState extends State<LanPlayDialog> {
           initialValue: _port,
           placeholder: '$_defaultLanPort',
           onChanged: (value) => _port = value,
+        ),
+        const SizedBox(height: 10),
+        const Text('SERVER PASSWORD'),
+        const SizedBox(height: 4),
+        KyberInput(
+          initialValue: _password,
+          placeholder: 'Leave empty if the server has no password',
+          isSensitive: true,
+          onChanged: (value) => _password = value,
         ),
       ],
     );

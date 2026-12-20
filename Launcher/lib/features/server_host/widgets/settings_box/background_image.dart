@@ -11,13 +11,18 @@ class HostingBackgroundImage extends StatelessWidget {
   const HostingBackgroundImage({super.key});
 
   String getMapName(BuildContext context) {
+    final maps = context.read<MapRotationCubit>().state.maps;
+    if (maps.isEmpty) {
+      return '';
+    }
+
     var index = 0;
     final state = context.read<KyberStatusCubit>().state;
     if (state is KyberStatusHosting) {
-      index = state.serverState.mapRotationIndex;
+      index = state.serverState.mapRotationIndex % maps.length;
     }
 
-    return context.read<MapRotationCubit>().state.maps.elementAt(index).map;
+    return maps[index].map;
   }
 
   @override

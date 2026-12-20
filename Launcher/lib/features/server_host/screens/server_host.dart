@@ -23,9 +23,10 @@ import 'package:kyber_launcher/shared/ui/layout/bordered_content.dart';
 import 'package:logging/logging.dart';
 
 class ServerHost extends StatefulWidget {
-  const ServerHost({super.key, this.initialPage});
+  const ServerHost({super.key, this.initialPage, this.lanMode = false});
 
   final int? initialPage;
+  final bool lanMode;
 
   @override
   State<ServerHost> createState() => _ServerHostState();
@@ -37,15 +38,46 @@ class _ServerHostState extends State<ServerHost> {
   late int _currentPage;
   bool showClose = false;
   bool createServer = false;
+  bool _initializedMode = false;
 
   @override
   void initState() {
     _currentPage = widget.initialPage ?? 0;
+    createServer = widget.lanMode;
     super.initState();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initializedMode) {
+      return;
+    }
+    _initializedMode = true;
+
+    final moderationCubit = context.read<ModerationCubit>();
+    moderationCubit.setLanMode(widget.lanMode);
+
+    if (widget.lanMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        final status = context.read<KyberStatusCubit>().state;
+        if (status is KyberStatusHosting) {
+          setState(() => createServer = false);
+          context.read<ModerationCubit>().selectLocalServer();
+        }
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final moderationState = context.watch<ModerationCubit>().state;
+    final showCreate =
+        createServer || (widget.lanMode && !moderationState.selected);
+
     return BlocListener<KyberStatusCubit, KyberStatusState>(
       listenWhen: (previous, current) =>
           previous is! KyberStatusHosting && current is KyberStatusHosting ||
@@ -56,11 +88,18 @@ class _ServerHostState extends State<ServerHost> {
             'server_host',
           ).info('Detected hosting status (${state.serverState.id})');
           setState(() => createServer = false);
-          context.read<ModerationCubit>().selectServer(
-            serverId: state.serverState.id,
-          );
+          if (widget.lanMode) {
+            context.read<ModerationCubit>().selectLocalServer();
+          } else {
+            context.read<ModerationCubit>().selectServer(
+              serverId: state.serverState.id,
+            );
+          }
         } else {
           context.read<ModerationCubit>().unloadServer();
+          if (widget.lanMode) {
+            setState(() => createServer = true);
+          }
         }
       },
       child: Row(
@@ -69,13 +108,12 @@ class _ServerHostState extends State<ServerHost> {
             flex: 6,
             child: BorderedContent(
               overlappingBorder:
-                  !createServer &&
-                  !context.watch<ModerationCubit>().state.selected,
+                  !showCreate && !moderationState.selected,
               header: BlocBuilder<ModerationCubit, ModerationServerState>(
                 builder: (context, state) {
                   return Row(
                     children: [
-                      if (!createServer && !state.selected) ...[
+                      if (!showCreate && !state.selected) ...[
                         KyberButton(
                           icon: const Icon(mt.Icons.add),
                           text: 'NEW',
@@ -132,7 +170,7 @@ class _ServerHostState extends State<ServerHost> {
                         ),
                         const SizedBox(width: 15),
                       ],
-                      if (createServer) ...[
+                      if (showCreate) ...[
                         SizedBox(
                           width: 250,
                           child: KyberTabBar(
@@ -145,7 +183,7 @@ class _ServerHostState extends State<ServerHost> {
                               setState(
                                 () => _currentPage = selectedIndex,
                               );
-                              if (selectedIndex == 2) {
+                              if (selectedIndex == 2 && !widget.lanMode) {
                                 context
                                     .read<ModerationServersCubit>()
                                     .loadServers();
@@ -158,7 +196,7 @@ class _ServerHostState extends State<ServerHost> {
                                           ),
                                         );*/
                             },
-                            selectedIndex: _currentPage,
+                            selectedIndex: _currentPage == 1 ? 1 : 0,
                           ),
                         ),
                         const SizedBox(width: 15),
@@ -172,7 +210,9 @@ class _ServerHostState extends State<ServerHost> {
                               .addSearchQuery,
                         ),
                       ),
-                      if (createServer || state.selected) ...[
+                      if ((widget.lanMode && state.selected) ||
+                          (!widget.lanMode &&
+                              (createServer || state.selected))) ...[
                         const SizedBox(width: 15),
                         SizedBox(
                           height: 33,
@@ -180,13 +220,16 @@ class _ServerHostState extends State<ServerHost> {
                           child: KyberTabBar(
                             onChanged: (index) {
                               setState(() => _currentPage = 0);
-                              state.selected
-                                  ? context
-                                        .read<ModerationCubit>()
-                                        .unloadServer()
-                                  : setState(
-                                      () => createServer = false,
-                                    );
+                              if (state.selected) {
+                                context
+                                    .read<ModerationCubit>()
+                                    .unloadServer();
+                                if (widget.lanMode) {
+                                  setState(() => createServer = true);
+                                }
+                              } else {
+                                setState(() => createServer = false);
+                              }
                             },
                             selectedIndex: -1,
                             tabs: const [
@@ -199,22 +242,24 @@ class _ServerHostState extends State<ServerHost> {
                   );
                 },
               ),
-              divider:
-                  createServer ||
-                  context.watch<ModerationCubit>().state.selected,
+              divider: showCreate || moderationState.selected,
               content: BlocBuilder<ModerationCubit, ModerationServerState>(
                 builder: (context, state) {
-                  if (createServer) {
+                  if (showCreate) {
                     return [
                       const MapRotationPage(),
                       const ModCollectionSelector(),
-                    ][_currentPage];
+                    ][_currentPage == 1 ? 1 : 0];
                   }
 
                   if (state.selected) {
                     return ServerModeration(
                       selectedPage: _currentPage,
                     );
+                  }
+
+                  if (widget.lanMode) {
+                    return const MapRotationPage();
                   }
 
                   return const ModerationServerList();
@@ -227,13 +272,7 @@ class _ServerHostState extends State<ServerHost> {
             flex: 3,
             child: BlocBuilder<ModerationCubit, ModerationServerState>(
               builder: (context, state) {
-                if (createServer) {
-                  return ServerSettingsBox(
-                    key: ServerHostTutorial.serverSettingsKey,
-                  );
-                }
-
-                if (state.selected) {
+                if (showCreate || state.selected) {
                   return ServerSettingsBox(
                     key: ServerHostTutorial.serverSettingsKey,
                   );

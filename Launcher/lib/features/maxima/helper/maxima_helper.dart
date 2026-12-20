@@ -205,15 +205,13 @@ class MaximaHelper {
     }
 
     final gameClient = ClientGRPCService('127.0.0.1', interfacePort);
-    final gamePID = await maxima.startGame(
-      gameSlug: gameSlug ?? 'star-wars-battlefront-2',
-      gamePathOverride: gamePath,
-    );
-    _logger.info('Started game with PID: $gamePID');
 
+    // Kill any already-running instance first: launching a second copy of
+    // the game while one is running can make the launch fail (or return
+    // the old process), which breaks LAN relaunch in particular.
     if (sl.isRegistered<MaximaGameInstance>()) {
       _logger.warning(
-        'ClientGRPCService was already registered, unregistering...',
+        'ClientGRPCService was already registered, killing old instance...',
       );
 
       try {
@@ -222,6 +220,12 @@ class MaximaHelper {
 
       sl.unregister<MaximaGameInstance>();
     }
+
+    final gamePID = await maxima.startGame(
+      gameSlug: gameSlug ?? 'star-wars-battlefront-2',
+      gamePathOverride: gamePath,
+    );
+    _logger.info('Started game with PID: $gamePID');
 
     final instance = MaximaGameInstance(
       pid: gamePID,

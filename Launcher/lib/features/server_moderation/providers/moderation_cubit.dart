@@ -30,6 +30,7 @@ class ModerationCubit extends Cubit<ModerationServerState> {
 
   final _logger = Logger('moderation_cubit');
   Timer? _keepAliveTimer;
+  Timer? _pollTimer;
 
   ReplaySubject<(int, int)>? botChangeStream;
 
@@ -44,6 +45,9 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   Future<void> loadModerators() async {
+    if (state.lanMode) {
+      return;
+    }
     final moderators = await sl
         .get<KyberGRPCService>()
         .serverManagementClient
@@ -52,6 +56,9 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   Future<void> loadPunishments() async {
+    if (state.lanMode) {
+      return;
+    }
     final punishments = await sl
         .get<KyberGRPCService>()
         .serverManagementClient
@@ -83,6 +90,9 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   Future<void> unbanPlayer(String id) async {
+    if (state.lanMode) {
+      return;
+    }
     _logger.info('Unbanning player $id');
     await sl.get<KyberGRPCService>().serverManagementClient.unbanPlayer(
       UnbanPlayerRequest(userId: id, serverId: state.id),
@@ -92,6 +102,9 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   Future<void> promotePlayer(String id) {
+    if (state.lanMode) {
+      return Future.value();
+    }
     _logger.info('Promoting player $id');
     return sl
         .get<KyberGRPCService>()
@@ -103,6 +116,9 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   Future<void> demotePlayer(String id) {
+    if (state.lanMode) {
+      return Future.value();
+    }
     _logger.info('Demoting player $id');
     return sl
         .get<KyberGRPCService>()
@@ -117,9 +133,17 @@ class ModerationCubit extends Cubit<ModerationServerState> {
     required String id,
     required String reason,
     required Duration duration,
-  }) {
+  }) async {
+    if (state.lanMode) {
+      // Offline bans are session-scoped and matched by player name in the
+      // module; the duration is ignored.
+      sendCommand(
+        '/Kyber.BanPlayer $id ${reason.isEmpty ? 'Banned by host' : reason}',
+      );
+      return;
+    }
     _logger.info('Banning player $id');
-    return sl.get<KyberGRPCService>().serverManagementClient.banPlayer(
+    await sl.get<KyberGRPCService>().serverManagementClient.banPlayer(
       ServerBanPlayerRequest(
         id: state.id,
         userId: id,
@@ -136,9 +160,13 @@ class ModerationCubit extends Cubit<ModerationServerState> {
     sendCommand('/Kyber.SetTeamById ${player.id} $team');
   }
 
-  Future<void> kickPlayer(String id, {String? reason = 'Kicked by moderator'}) {
+  Future<void> kickPlayer(String id, {String? reason = 'Kicked by moderator'}) async {
+    if (state.lanMode) {
+      sendCommand('/Kyber.KickPlayer $id ${reason ?? 'Kicked by host'}');
+      return;
+    }
     _logger.info('Kicking player $id');
-    return sl.get<KyberGRPCService>().serverManagementClient.kickPlayer(
+    await sl.get<KyberGRPCService>().serverManagementClient.kickPlayer(
       ServerKickPlayerRequest(
         id: state.id,
         userId: id,
@@ -147,15 +175,52 @@ class ModerationCubit extends Cubit<ModerationServerState> {
     );
   }
 
-  void sendCommand(String input) {
-    if (state.server == null) {
+  Future<void> _runLocalCommand(String command) async {
+    if (!sl.isRegistered<MaximaGameInstance>()) {
+      _logger.warning('Cannot send command: game instance is not running');
       return;
     }
 
-    final command = switch (input) {
+    try {
+      final client = sl.get<MaximaGameInstance>().clientService;
+      await client.commonClient.runCommand(
+        RunCommandRequest(command: command),
+      );
+    } catch (e, s) {
+      _logger.severe('Failed to run local command: $command', e, s);
+    }
+  }
+
+  void sendCommand(String input) {
+    var command = switch (input) {
       final command when command.startsWith('/') => command.substring(1),
       _ => 'Kyber.Broadcast $input',
     };
+
+    if (state.lanMode) {
+      // The module registers commands with mixed-case names.
+      final lowerCommand = command.toLowerCase();
+      if (lowerCommand == 'kyber.restart') {
+        command = 'Kyber.Restart';
+      } else if (lowerCommand.startsWith('kyber.loadlevel ')) {
+        command =
+            'Kyber.LoadLevel${command.substring('kyber.loadlevel'.length)}';
+      } else if (lowerCommand == 'kyber.startgame') {
+        command = 'Kyber.startgame';
+      } else if (lowerCommand == 'kyber.toggletimer') {
+        command = 'Kyber.ToggleTimer';
+      }
+
+      _logger.info('Sending local command: $command');
+      final commands = List<String>.from(state.commands)..add(input);
+      emit(state.copyWith(commands: commands));
+      unawaited(_runLocalCommand(command));
+      return;
+    }
+
+    if (state.server == null) {
+      return;
+    }
 
     _logger.info('Sending command: $command');
     sl.get<KyberGRPCService>().serverManagementClient.runCommand(
@@ -166,15 +231,82 @@ class ModerationCubit extends Cubit<ModerationServerState> {
     );
   }
 
-  void unloadServer() {
-    _logger.info('Unloading server');
+  void setLanMode(bool lanMode) {
+    if (state.lanMode == lanMode) {
+      return;
+    }
 
     _loadId++;
     _channel?.sink.close();
     _channel = null;
     _keepAliveTimer?.cancel();
+    _pollTimer?.cancel();
+    _pollTimer = null;
 
-    emit(const ModerationServerState());
+    emit(ModerationServerState(lanMode: lanMode));
+  }
+
+  Future<void> _refreshLocalInfo(int loadId) async {
+    if (!sl.isRegistered<MaximaGameInstance>()) {
+      return;
+    }
+
+    try {
+      final client = sl.get<MaximaGameInstance>().clientService;
+      final data = await client.commonClient.getInfo(Empty());
+      if (loadId != _loadId || isClosed || !state.lanMode) {
+        return;
+      }
+
+      if (data.hasServer()) {
+        emit(
+          state.copyWith(
+            id: data.server.id,
+            players: data.server.playerList,
+          ),
+        );
+      }
+    } catch (e) {
+      _logger.fine('Failed to poll local server info', e);
+    }
+  }
+
+  Future<void> selectLocalServer() async {
+    final loadId = ++_loadId;
+    unawaited(_channel?.sink.close());
+    _channel = null;
+    _keepAliveTimer?.cancel();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+
+    _logger.info('Selecting local LAN server');
+    emit(const ModerationServerState(id: '', selected: true, lanMode: true));
+
+    await _refreshLocalInfo(loadId);
+    if (loadId != _loadId || isClosed) {
+      return;
+    }
+
+    _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (loadId != _loadId || isClosed) {
+        return;
+      }
+      unawaited(_refreshLocalInfo(loadId));
+    });
+  }
+
+  void unloadServer() {
+    _logger.info('Unloading server');
+
+    final lanMode = state.lanMode;
+    _loadId++;
+    _channel?.sink.close();
+    _channel = null;
+    _keepAliveTimer?.cancel();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+
+    emit(ModerationServerState(lanMode: lanMode));
 
     if (isClosed) {
       return;
@@ -360,6 +492,7 @@ class ModerationServerState {
     this.moderators = const [],
     this.punishments = const [],
     this.selected = false,
+    this.lanMode = false,
   });
 
   final String? id;
@@ -369,6 +502,7 @@ class ModerationServerState {
   final List<Punishment> punishments;
   final List<String> commands;
   final List<KyberPlayer> moderators;
+  final bool lanMode;
 
   bool isModerator(String userId) {
     return moderators.any((moderator) => moderator.id == userId);
@@ -382,6 +516,7 @@ class ModerationServerState {
     List<String>? commands,
     List<Punishment>? punishments,
     bool? selected,
+    bool? lanMode,
   }) {
     return ModerationServerState(
       id: id ?? this.id,
@@ -391,6 +526,7 @@ class ModerationServerState {
       punishments: punishments ?? this.punishments,
       selected: selected ?? this.selected,
       moderators: moderators ?? this.moderators,
+      lanMode: lanMode ?? this.lanMode,
     );
   }
 }
