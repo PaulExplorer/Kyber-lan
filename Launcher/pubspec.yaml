@@ -135,6 +135,12 @@ dependency_overrides:
     git:
       url: https://github.com/media-kit/media-kit
       path: media_kit
+  # Fork of native_toolchain_rust 1.0.6 with the upstream 1.0.7 fix for
+  # `walk<String>('lib.name')` crashing on crates whose [lib] table has no
+  # name (e.g. super_native_extensions). The solver cannot select >=1.0.7
+  # because of the code_assets 1.x constraint elsewhere in the graph.
+  native_toolchain_rust:
+    path: ../ThirdParty/native_toolchain_rust
 
 dev_dependencies:
   build_runner: ^2.16.1

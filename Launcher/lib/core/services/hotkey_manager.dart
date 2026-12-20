@@ -69,10 +69,7 @@ class HotKeyService {
       if (state.hasServer()) {
         _logger.info('LAN hosting hotkey pressed');
         await windowManager.focus();
-        await router.goNamed(
-          'server_host',
-          queryParameters: {'lan': '1'},
-        );
+        router.goNamed('server_host', queryParameters: {'lan': '1'});
         await navigatorKey.currentContext!
             .read<ModerationCubit>()
             .selectLocalServer();
