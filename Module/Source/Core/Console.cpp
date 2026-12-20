@@ -67,7 +67,11 @@ void RestartCommand(ConsoleContext& cc)
 
 // The engine/SDK exposes no dedicated "start game" entry point: a round
 // begins as soon as the level loads. Starting a game therefore reloads the
-// current level, which is the closest available equivalent (fresh round).
+// current level, which is the closest available equivalent (fresh round) --
+// but only once that level has finished loading. Reloading while the next
+// rotation level is still loading queues a second load of the same level
+// right after the first one completes, which shows a pointless extra
+// loading screen and can crash the game.
 void StartGameCommand(ConsoleContext& cc)
 {
     if (!g_program->m_server->IsRunning())
@@ -79,6 +83,13 @@ void StartGameCommand(ConsoleContext& cc)
     if (g_program->m_server->m_currentLevel.empty())
     {
         cc << "No level is currently loaded to start";
+        return;
+    }
+
+    if (!g_program->m_server->m_levelLoaded)
+    {
+        KYBER_LOG(Info, "[Console] Start requested while level is loading; the round will start automatically once loaded");
+        cc << "Level is still loading; the game will start automatically";
         return;
     }
 
