@@ -140,7 +140,7 @@ void KickPlayerCommand(ConsoleContext& cc)
         return;
     }
 
-    std::istringstream stream(cc.rawArguments);
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     uint64_t id = 0;
     if (!(stream >> id))
     {
@@ -186,7 +186,7 @@ void BanPlayerCommand(ConsoleContext& cc)
         return;
     }
 
-    std::istringstream stream(cc.rawArguments);
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     uint64_t id = 0;
     if (!(stream >> id))
     {
@@ -491,7 +491,7 @@ void SetTeamCommand(ConsoleContext& cc)
         return;
     }
 
-    auto stream = cc.stream();
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     std::string playerName;
     int team = 0;
     if (!(stream >> playerName >> team))
@@ -520,7 +520,7 @@ void SetTeamByIndexCommand(ConsoleContext& cc)
         return;
     }
 
-    auto stream = cc.stream();
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     int index = -1;
     int team = 0;
     if (!(stream >> index >> team))
@@ -556,7 +556,7 @@ void SetTeamByIdCommand(ConsoleContext& cc)
         return;
     }
 
-    auto stream = cc.stream();
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     uint64_t id = 0;
     int team = 0;
     if (!(stream >> id >> team))
@@ -852,7 +852,7 @@ void BroadcastCommand(ConsoleContext& cc)
         return;
     }
 
-    g_program->m_server->BroadcastMessage(cc.rawArguments, "ADMIN", ChatChannel_Admin);
+    g_program->m_server->BroadcastMessage(cc.rawArguments != nullptr ? cc.rawArguments : "", "ADMIN", ChatChannel_Admin);
 }
 
 void HotReloadLuaCommand(ConsoleContext& cc)
