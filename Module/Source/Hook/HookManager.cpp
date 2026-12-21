@@ -5,6 +5,7 @@
 #include <Utilities/ErrorUtils.h>
 #include <Utilities/PlatformUtils.h>
 
+#include <algorithm>
 #include <cassert>
 #include <vector>
 #include <mutex>
@@ -27,6 +28,26 @@ struct NamedHook : public Hook
 };
 void HookManager::CreateHook(Hook::Address target, LPVOID replacement)
 {
+    // Held across install + registration: a game thread entering the
+    // replacement function calls HookManager::Call(), which takes the same
+    // lock while searching, so it can never observe a half-registered hook
+    // and cache a null trampoline in its static.
+    const std::lock_guard<std::mutex> lock(hooksMutex);
+
+    // The ModLoader is reconstructed on every level load and re-registers
+    // its hooks each time. Installing a second safetyhook on an already
+    // hooked target corrupts the first hook's trampoline (the underlying
+    // allocation is freed/reused), which crashes the next level transition
+    // when the hook calls through it. Keep the first installation.
+    const bool alreadyHooked = std::find_if(hooks.cbegin(), hooks.cend(), [target, replacement](const Hook& hook) {
+                                   return hook.target == target && hook.replacement == replacement &&
+                                          hook.trampoline != nullptr && hook.trampoline != hook.target;
+                               }) != hooks.cend();
+    if (alreadyHooked)
+    {
+        return;
+    }
+
     Hook hook;
     hook.target = target;
     hook.trampoline = target;
@@ -98,7 +119,7 @@ Hook::Address HookManager::Call(LPVOID replacement, Hook::Address target)
                    (target == nullptr || hook.target == target);
         });
 
-        if (it != hooks.cend() && it->valid())
+        if (it != hooks.cend() && it->valid() && it->trampoline != nullptr && it->trampoline != it->target)
         {
             return it->Call();
         }

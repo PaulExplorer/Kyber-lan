@@ -666,6 +666,17 @@ void ModLoader::Render()
 void ResourceManagerUpdateResourcesHk(void* inst, bool newTick, bool forced)
 {
     static auto trampoline = HookManager::Call(ResourceManagerUpdateResourcesHk);
+    if (trampoline == nullptr)
+    {
+        // Never call through a null trampoline: retry resolving it (the
+        // hook may not have been registered yet when the static above was
+        // first initialized), and skip this update if it is still missing.
+        trampoline = HookManager::Call(ResourceManagerUpdateResourcesHk);
+        if (trampoline == nullptr)
+        {
+            return;
+        }
+    }
     trampoline(inst, newTick, forced);
 
     if (g_deferredHandlerDepth > 0)
