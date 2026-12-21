@@ -66,12 +66,11 @@ void RestartCommand(ConsoleContext& cc)
 }
 
 // The engine/SDK exposes no dedicated "start game" entry point: a round
-// begins as soon as the level loads. Starting a game therefore reloads the
-// current level, which is the closest available equivalent (fresh round) --
-// but only once that level has finished loading. Reloading while the next
-// rotation level is still loading queues a second load of the same level
-// right after the first one completes, which shows a pointless extra
-// loading screen and can crash the game.
+// starts automatically when its level finishes loading, and the rotation
+// advances on its own when a round ends. There is therefore nothing to
+// force here. Reloading the current level (the previous behaviour) either
+// showed a pointless extra loading screen or, when pressed during a level
+// transition at the end of a round, crashed connected clients.
 void StartGameCommand(ConsoleContext& cc)
 {
     if (!g_program->m_server->IsRunning())
@@ -93,9 +92,8 @@ void StartGameCommand(ConsoleContext& cc)
         return;
     }
 
-    KYBER_LOG(Info, "[Console] Starting game by reloading level " << g_program->m_server->m_currentLevel << " (" << g_program->m_server->m_currentMode << ")");
-    g_program->m_server->LoadNextLevel(g_program->m_server->m_currentLevel.c_str(), g_program->m_server->m_currentMode.c_str());
-    cc << "Started game on " << g_program->m_server->m_currentLevel;
+    KYBER_LOG(Info, "[Console] Start requested; game already running on " << g_program->m_server->m_currentLevel << " (" << g_program->m_server->m_currentMode << ")");
+    cc << "Game is already running on " << g_program->m_server->m_currentLevel;
 }
 
 // The SDK exposes no match-timer handle. The only engine pause flag is
