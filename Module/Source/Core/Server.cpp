@@ -61,6 +61,11 @@ static bool IsOnlineMode()
 void ServerLoadLevelMessagePostHk(LevelSetup* levelSetup, bool fadeOut, bool forceReloadResources)
 {
     static const auto trampoline = HookManager::Call(ServerLoadLevelMessagePostHk);
+    if (levelSetup == nullptr || levelSetup->Name == nullptr)
+    {
+        KYBER_LOG(Warning, "[Server] Ignoring ServerLoadLevelMessage_post with null levelSetup/Name");
+        return;
+    }
 
     std::string initialStartPoint = levelSetup->InitialStartPoint ? levelSetup->InitialStartPoint : "";
     std::string initialSubLevel = levelSetup->InitialDSubLevel ? levelSetup->InitialDSubLevel : "";
@@ -72,13 +77,15 @@ void ServerLoadLevelMessagePostHk(LevelSetup* levelSetup, bool fadeOut, bool for
             MutexGuard<LoadLevelRequest> requestGuard = g_program->m_server->m_latestLoadLevelRequest.Lock();
 
             requestGuard->level = levelSetup->Name;
-            requestGuard->mode = levelSetup->GetInclusionOption("GameMode");
+            const char* gameMode = levelSetup->GetInclusionOption("GameMode");
+            requestGuard->mode = gameMode != nullptr ? gameMode : "";
 
             KYBER_LOG(Debug, "[Server] Put level setup in queue: " << requestGuard->level << " " << requestGuard->mode);
             return;
         }
 
         g_program->m_server->m_levelLoaded = false;
+        g_program->m_server->m_levelCompleting = false;
     }
 
     KYBER_LOG(Info, "[Server] Loading level " << levelSetup->Name << " [InitialStartPoint: " << initialStartPoint << ", InitialDSubLevel: "
@@ -141,6 +148,7 @@ Server::Server()
     , m_restarting(false)
     , m_hooksRemoved(false)
     , m_levelLoaded(false)
+    , m_levelCompleting(false)
     , m_latestLoadLevelRequest(LoadLevelRequest())
 {
     m_squadManager = new ServerSquadManager(m_eventManager);
@@ -218,7 +226,15 @@ void Server::Start(const ServerCreationInfo& info, bool changeState)
     //serverSettings->ServerPassword = StringUtils::CopyWithArena(info.password.c_str());
 
     m_creationInfo = info;
-    m_bannedLanPlayerNames.clear();
+    m_currentLevel = info.level;
+    m_currentMode = info.mode;
+    ClearLanBans();
+    m_levelCompleting = false;
+    {
+        MutexGuard<LoadLevelRequest> requestGuard = m_latestLoadLevelRequest.Lock();
+        requestGuard->level.clear();
+        requestGuard->mode.clear();
+    }
 
     g_program->m_server->Register(true);
 
@@ -239,15 +255,36 @@ void Server::Start(const ServerCreationInfo& info, bool changeState)
 
     m_hooksRemoved = false;
     m_runningHosted = true;
+    UpdateInfoSnapshot();
 }
 
 void Server::KickPlayer(ServerPlayer* player, const char* reason)
 {
-    ServerConnection* serverConnection = GetServerGameContext()->m_serverPeer->GetConnectionForPlayer(player);
-    serverConnection->SafeDisconnect(reason, SecureReason_KickedByAdmin);
+    if (player == nullptr)
+    {
+        return;
+    }
+
+    ServerGameContext* gameContext = GetServerGameContext();
+    if (gameContext == nullptr || gameContext->m_serverPeer == nullptr)
+    {
+        KYBER_LOG(Warning, "[Server] Cannot kick player: server peer is unavailable");
+        return;
+    }
+
+    ServerConnection* serverConnection = gameContext->m_serverPeer->GetConnectionForPlayer(player);
+    if (serverConnection == nullptr)
+    {
+        KYBER_LOG(Warning, "[Server] Cannot kick player: no connection found");
+        return;
+    }
+
+    const char* safeReason = reason != nullptr ? reason : "Kicked by admin";
+    const char* safeName = player->m_name != nullptr ? player->m_name : "Unknown";
+    serverConnection->SafeDisconnect(safeReason, SecureReason_KickedByAdmin);
 
     SendConsoleMessage(
-        "Kicked " + std::string(player->m_name) + " (" + std::to_string(player->m_onlineId.m_nativeData) + ") from the server for reason: " + std::string(reason));
+        "Kicked " + std::string(safeName) + " (" + std::to_string(player->m_onlineId.m_nativeData) + ") from the server for reason: " + std::string(safeReason));
 }
 
 void Server::LoadNextLevel(
@@ -268,16 +305,25 @@ void Server::LoadNextLevel(
 void Server::OnLevelLoaded()
 {
     m_levelLoaded = true;
+    m_levelCompleting = false;
+    UpdateInfoSnapshot();
+
+    LoadLevelRequest queuedRequest;
     {
         MutexGuard<LoadLevelRequest> requestGuard = m_latestLoadLevelRequest.Lock();
 
         if (!requestGuard->level.empty())
         {
-            LoadNextLevel(requestGuard->level.c_str(), requestGuard->mode.c_str());
-
-            requestGuard->level = "";
-            requestGuard->mode = "";
+            queuedRequest = *requestGuard;
+            requestGuard->level.clear();
+            requestGuard->mode.clear();
         }
+    }
+
+    if (!queuedRequest.level.empty())
+    {
+        LoadNextLevel(queuedRequest.level.c_str(), queuedRequest.mode.c_str());
+        return;
     }
 
     KyberSettings* kyberSettings = Settings<KyberSettings>("Kyber");
@@ -373,6 +419,7 @@ __int64 ServerCtorHk(void* inst, ServerSpawnInfo& info, SocketManager* socketMan
 
     g_program->m_server->m_playerManager = info.playerManager;
     g_program->m_server->m_serverInstance = inst;
+    g_program->m_server->UpdateInfoSnapshot();
     KYBER_LOG(Info, "[Server] Constructing a " << info.tickFrequency << "hz server " << info.levelSetup.Name);
     
     if (g_program->m_scriptManager != nullptr)
@@ -478,8 +525,12 @@ void ServerPlayerSetTeamIdHk(ServerPlayer* inst, int teamId)
     static const auto trampoline = HookManager::Call(ServerPlayerSetTeamIdHk);
     trampoline(inst, teamId);
 
-    if (!inst->IsAIPlayer())
+    if (inst != nullptr && !inst->IsAIPlayer())
     {
+        if (g_program != nullptr && g_program->m_server != nullptr)
+        {
+            g_program->m_server->UpdateInfoSnapshot();
+        }
         g_program->GetAPI()->GetServerManagement()->SendPlayerList();
     }
 }
@@ -518,22 +569,34 @@ void OnlineServerPlayerExtentUpdateHk(OnlineServerPlayerExtent* inst, float delt
     if (wsSettings->NoInteractivityTimeoutTime > 0 && inst->m_inactivityTime > wsSettings->NoInteractivityTimeoutTime)
     {
         ServerPlayer* player = inst->GetPlayer();
-
-        // Check if player is host
-        if (!g_program->m_isDedicatedServer)
+        if (player == nullptr)
         {
-            ClientPlayer* clientPlayer = ClientGameContext::Get()->GetPlayerManager()->GetLocalPlayer(LocalPlayerId_0);
-            if (clientPlayer && clientPlayer->m_name && player->m_name && strcmp(clientPlayer->m_name, player->m_name) == 0)
-            {
-                return;
-            }
+            return;
         }
 
-        ServerConnection* serverConnection = g_program->m_server->GetServerGameContext()->m_serverPeer->GetConnectionForPlayer(player);
+        // Check if player is host
+        if (g_program->m_server != nullptr && g_program->m_server->IsLocalHostPlayer(player))
+        {
+            return;
+        }
+
+        ServerGameContext* gameContext = g_program->m_server != nullptr ? g_program->m_server->GetServerGameContext() : nullptr;
+        if (gameContext == nullptr || gameContext->m_serverPeer == nullptr)
+        {
+            return;
+        }
+
+        ServerConnection* serverConnection = gameContext->m_serverPeer->GetConnectionForPlayer(player);
+        if (serverConnection == nullptr)
+        {
+            return;
+        }
+
         serverConnection->SafeDisconnect("AFK timeout threshold exceeded.", SecureReason_InteractivityTimeout);
 
+        const char* safeName = player->m_name != nullptr ? player->m_name : "Unknown";
         g_program->m_server->SendConsoleMessage(
-            "Kicked " + std::string(player->m_name) + " (" + std::to_string(player->m_onlineId.m_nativeData) + ") for being inactive.");
+            "Kicked " + std::string(safeName) + " (" + std::to_string(player->m_onlineId.m_nativeData) + ") for being inactive.");
     }
 }
 
@@ -588,6 +651,13 @@ void ServerUpdatePassPreFrameHk(void* inst, const UpdateParameters& params)
 
     if (g_program->m_server->IsRunning())
     {
+        static float s_snapshotTimer = 0.0f;
+        s_snapshotTimer += params.simulationDeltaTime.toSecondsAsFloat();
+        if (s_snapshotTimer >= 0.25f)
+        {
+            s_snapshotTimer = 0.0f;
+            g_program->m_server->UpdateInfoSnapshot();
+        }
         g_program->GetAPI()->Update();
     }
 
@@ -702,21 +772,21 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
             }
         }
 
-        if (std::find(server->m_bannedLanPlayerNames.begin(), server->m_bannedLanPlayerNames.end(), playerName) !=
-            server->m_bannedLanPlayerNames.end())
+        if (!isLocalHost && server->IsLanPlayerBanned(playerName))
         {
             KYBER_LOG(Warning, "[Server] Kicking banned LAN player '" << playerName << "'");
             inst->SafeDisconnect("You are banned from this server.");
             return false;
         }
 
-        message->playerName = StringUtils::CopyWithArena(playerName);
+        message->playerName = StringUtils::CopyWithArena(playerName, FB_SERVER_ARENA);
         KYBER_LOG(Info, "[Server] " << playerName << " joined (Spectator: " << message->isSpectator << ")");
         bool result = trampoline(inst, message);
 
         ServerPlayer* player = inst->GetPlayer();
         if (player != nullptr)
         {
+            const char* safeName = player->m_name != nullptr ? player->m_name : playerName.c_str();
             // Only assign a synthetic ID when the engine gave the player
             // none: overwriting a real online ID breaks end-of-round
             // stats/profile processing on connected clients (the ID is
@@ -726,11 +796,12 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
                 static uint64_t s_nextLanPlayerId = 1;
                 player->m_onlineId.m_nativeData = s_nextLanPlayerId++;
                 memset(player->m_onlineId.m_id, 0, sizeof(OnlineId::m_id));
-                strncpy(player->m_onlineId.m_id, player->m_name, sizeof(OnlineId::m_id) - 1);
+                strncpy(player->m_onlineId.m_id, safeName, sizeof(OnlineId::m_id) - 1);
             }
-            KYBER_LOG(Info, "[Server] Player " << player->m_name << " onlineId=" << player->m_onlineId.m_nativeData);
+            KYBER_LOG(Info, "[Server] Player " << safeName << " onlineId=" << player->m_onlineId.m_nativeData);
 
             server->InitializePlayer(player);
+            server->UpdateInfoSnapshot();
 
             if (g_program->m_scriptManager != nullptr)
             {
@@ -826,9 +897,20 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
 
 void Server::InitializePlayer(ServerPlayer* player)
 {
+    if (player == nullptr)
+    {
+        return;
+    }
+
+    OnlineServerPlayerExtent* extent = player->GetOnlineServerPlayerExtent();
+    if (extent == nullptr)
+    {
+        return;
+    }
+
     // Set up inactivity timer
-    player->GetOnlineServerPlayerExtent()->m_enableInactivityTimer = true;
-    player->GetOnlineServerPlayerExtent()->m_unusedChatFilterDisabled = false;
+    extent->m_enableInactivityTimer = true;
+    extent->m_unusedChatFilterDisabled = false;
 }
 
 void Server::Heartbeat(const UpdateParameters& params)
@@ -860,8 +942,9 @@ void Server::Heartbeat(const UpdateParameters& params)
 
 void Server::Register(bool force, bool reuseId)
 {
-    if (!IsOnlineMode())
+    if (!m_onlineMode || !IsOnlineMode())
     {
+        m_onlineMode = false;
         return;
     }
 
@@ -1112,17 +1195,113 @@ void Server::Stop()
     KYBER_LOG(Info, "[Server] Stopping Kyber server...");
 
     m_runningHosted = false;
+    m_levelLoaded = false;
+    m_levelCompleting = false;
     m_playerManager = nullptr;
     m_serverInstance = nullptr;
 
     m_serverId.clear();
-    m_onlineMode = IsOnlineMode();
-
-    UDPSocket* socket = m_socketManager->m_sockets.back();
-    if (socket != m_natClient)
+    m_currentLevel.clear();
+    m_currentMode.clear();
+    ClearLanBans();
     {
-        m_socketManager->Close(socket);
-        socket->Close();
+        MutexGuard<LoadLevelRequest> requestGuard = m_latestLoadLevelRequest.Lock();
+        requestGuard->level.clear();
+        requestGuard->mode.clear();
     }
+    m_onlineMode = IsOnlineMode();
+    UpdateInfoSnapshot();
+
+    if (m_socketManager != nullptr && !m_socketManager->m_sockets.empty())
+    {
+        UDPSocket* socket = m_socketManager->m_sockets.back();
+        if (socket != nullptr && socket != m_natClient)
+        {
+            m_socketManager->Close(socket);
+            socket->Close();
+        }
+    }
+}
+
+void Server::UpdateInfoSnapshot()
+{
+    ServerInfoSnapshot snapshot;
+    snapshot.running = IsRunning() && m_serverInstance != nullptr;
+    if (snapshot.running)
+    {
+        snapshot.id = m_serverId;
+        snapshot.level = m_currentLevel;
+        snapshot.mode = m_currentMode;
+        snapshot.mapRotationIndex = m_mapRotation.GetCurrentPlayingIndex();
+
+        if (m_playerManager != nullptr)
+        {
+            for (ServerPlayer* player : m_playerManager->m_players)
+            {
+                if (player == nullptr || player->IsAIPlayer())
+                {
+                    continue;
+                }
+
+                ServerPlayerSnapshot playerSnapshot;
+                playerSnapshot.id = player->m_onlineId.m_nativeData;
+                playerSnapshot.name = player->m_name != nullptr ? player->m_name : "";
+                playerSnapshot.teamId = player->m_teamId;
+                snapshot.players.push_back(std::move(playerSnapshot));
+            }
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(m_snapshotMutex);
+    m_infoSnapshot = std::move(snapshot);
+}
+
+ServerInfoSnapshot Server::GetInfoSnapshot() const
+{
+    std::lock_guard<std::mutex> lock(m_snapshotMutex);
+    return m_infoSnapshot;
+}
+
+bool Server::IsLocalHostPlayer(const ServerPlayer* player) const
+{
+    if (player == nullptr || player->m_name == nullptr || g_program == nullptr || g_program->m_isDedicatedServer)
+    {
+        return false;
+    }
+
+    ClientGameContext* clientContext = ClientGameContext::Get();
+    if (clientContext == nullptr || clientContext->GetPlayerManager() == nullptr)
+    {
+        return false;
+    }
+
+    ClientPlayer* clientPlayer = clientContext->GetPlayerManager()->GetLocalPlayer(LocalPlayerId_0);
+    return clientPlayer != nullptr && clientPlayer->m_name != nullptr && strcmp(clientPlayer->m_name, player->m_name) == 0;
+}
+
+void Server::AddLanBan(const std::string& playerName)
+{
+    if (playerName.empty())
+    {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(m_bannedLanPlayerNamesMutex);
+    if (std::find(m_bannedLanPlayerNames.begin(), m_bannedLanPlayerNames.end(), playerName) == m_bannedLanPlayerNames.end())
+    {
+        m_bannedLanPlayerNames.push_back(playerName);
+    }
+}
+
+bool Server::IsLanPlayerBanned(const std::string& playerName) const
+{
+    std::lock_guard<std::mutex> lock(m_bannedLanPlayerNamesMutex);
+    return std::find(m_bannedLanPlayerNames.begin(), m_bannedLanPlayerNames.end(), playerName) != m_bannedLanPlayerNames.end();
+}
+
+void Server::ClearLanBans()
+{
+    std::lock_guard<std::mutex> lock(m_bannedLanPlayerNamesMutex);
+    m_bannedLanPlayerNames.clear();
 }
 } // namespace Kyber

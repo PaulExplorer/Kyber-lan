@@ -13,8 +13,11 @@
 #include <Core/EventManager.h>
 
 #include <Windows.h>
+#include <atomic>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 #include <xhash>
 
 namespace Kyber
@@ -71,6 +74,23 @@ struct LoadLevelRequest
     std::string mode;
 };
 
+struct ServerPlayerSnapshot
+{
+    uint64_t id;
+    std::string name;
+    int32_t teamId;
+};
+
+struct ServerInfoSnapshot
+{
+    bool running = false;
+    std::string id;
+    std::string level;
+    std::string mode;
+    uint16_t mapRotationIndex = 0;
+    std::vector<ServerPlayerSnapshot> players;
+};
+
 class Server : public EventListener
 {
 public:
@@ -116,6 +136,13 @@ public:
 
     void SetDedicatedCreationInfo(const ServerCreationInfo& info);
 
+    void UpdateInfoSnapshot();
+    ServerInfoSnapshot GetInfoSnapshot() const;
+    bool IsLocalHostPlayer(const ServerPlayer* player) const;
+    void AddLanBan(const std::string& playerName);
+    bool IsLanPlayerBanned(const std::string& playerName) const;
+    void ClearLanBans();
+
     SocketManager* m_socketManager;
     ISocket* m_natClient;
     ServerPlayerManager* m_playerManager;
@@ -133,7 +160,10 @@ public:
     std::optional<ServerCreationInfo> m_creationInfo;
     // Player names banned for the current LAN server session (no online
     // accounts to ban by ID when offline).
+    mutable std::mutex m_bannedLanPlayerNamesMutex;
     std::vector<std::string> m_bannedLanPlayerNames;
+    mutable std::mutex m_snapshotMutex;
+    ServerInfoSnapshot m_infoSnapshot;
     std::string m_serverId;
     bool m_onlineMode;
 
@@ -143,7 +173,8 @@ public:
 
     bool m_restarting;
     bool m_hooksRemoved;
-    bool m_levelLoaded;
+    std::atomic<bool> m_levelLoaded;
+    std::atomic<bool> m_levelCompleting;
     Mutex<LoadLevelRequest> m_latestLoadLevelRequest;
 };
 } // namespace Kyber

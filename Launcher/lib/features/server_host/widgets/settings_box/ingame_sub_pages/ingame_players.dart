@@ -16,9 +16,11 @@ class IngamePlayers extends StatelessWidget {
         KyberTableItem.custom(
           title: 'Friendly Fire',
           onClick: () {
-            final value =
-                !(hostingForm.currentState!.fields['friendlyFire']!.value
-                    as bool);
+            final current =
+                hostingForm.currentState?.fields['friendlyFire']?.value
+                    as bool? ??
+                false;
+            final value = !current;
             hostingForm.currentState?.fields['friendlyFire']?.didChange(value);
             context.read<ModerationCubit>().sendCommand(
               '/SyncedGame.EnableFriendlyFire ${value ? '1' : '0'}',
@@ -41,9 +43,11 @@ class IngamePlayers extends StatelessWidget {
         KyberTableItem.custom(
           title: 'Disable Regeneration',
           onClick: () {
-            final value =
-                !(hostingForm.currentState!.fields['disableRegeneration']!.value
-                    as bool);
+            final current =
+                hostingForm.currentState?.fields['disableRegeneration']?.value
+                    as bool? ??
+                false;
+            final value = !current;
             hostingForm.currentState?.fields['disableRegeneration']?.didChange(
               value,
             );

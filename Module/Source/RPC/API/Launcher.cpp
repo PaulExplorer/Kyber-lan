@@ -47,6 +47,12 @@ void LauncherInterface::Initialize() const
             g_program->m_server->m_mapRotation.AddEntry(entry.map(), entry.mode());
         }
 
+        if (g_program->m_server->m_mapRotation.Empty())
+        {
+            KYBER_LOG(Error, "[RPC] StartServer request has an empty map rotation; aborting server start");
+            break;
+        }
+
         ServerCreationInfo info;
         info.name = server.name();
         info.description = server.description();
@@ -61,6 +67,14 @@ void LauncherInterface::Initialize() const
         info.loadCommands.reserve(request.startupcommands_size());
         for (const auto& command : request.startupcommands())
         {
+            // Reliable LAN mode sentinel sent by the launcher so EA App
+            // dropping KYBER_ONLINE_MODE cannot silently start an online server.
+            if (command == "__KYBER_LAN_MODE__")
+            {
+                KYBER_LOG(Info, "[RPC] LAN mode enabled via launcher initialization request");
+                g_program->m_server->m_onlineMode = false;
+                continue;
+            }
             info.loadCommands.push_back(command);
         }
 
@@ -71,6 +85,12 @@ void LauncherInterface::Initialize() const
     }
     case kyber_interface::InitializeRequest::kJoinServer: {
         const auto& joinServer = request.joinserver();
+
+        if (joinServer.type() == kyber_interface::JoinServerType::DIRECT && joinServer.id().empty())
+        {
+            KYBER_LOG(Info, "[RPC] Direct LAN join detected; disabling online mode");
+            g_program->m_server->m_onlineMode = false;
+        }
 
         auto* event = new MainLoopInitJoinServerEvent();
         event->id = joinServer.id();

@@ -214,11 +214,25 @@ class MaximaHelper {
         'ClientGRPCService was already registered, killing old instance...',
       );
 
+      final oldInstance = sl.get<MaximaGameInstance>();
       try {
-        Process.killPid(sl.get<MaximaGameInstance>().pid);
+        Process.killPid(oldInstance.pid);
       } catch (_) {}
 
-      sl.unregister<MaximaGameInstance>();
+      await sl.get<MaximaInstanceService>().removeInstance(oldInstance);
+      if (sl.isRegistered<MaximaGameInstance>()) {
+        sl.unregister<MaximaGameInstance>();
+      }
+
+      // Give the OS a moment to tear down the old process and release UDP 25200.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    }
+
+    final req = initializeRequest ?? InitializeRequest();
+    if (lanMode &&
+        req.hasStartServer() &&
+        !req.startupCommands.contains('__KYBER_LAN_MODE__')) {
+      req.startupCommands.add('__KYBER_LAN_MODE__');
     }
 
     final gamePID = await maxima.startGame(
@@ -235,9 +249,7 @@ class MaximaHelper {
     );
 
     try {
-      sl.get<KyberGRPCServer>().setInitializeRequest(
-        initializeRequest ?? InitializeRequest(),
-      );
+      sl.get<KyberGRPCServer>().setInitializeRequest(req);
       await maxima
           .lsxGetEventStream(pid: gamePID, isStartup: true)
           .firstWhere((e) => e == 'RequestLicense');

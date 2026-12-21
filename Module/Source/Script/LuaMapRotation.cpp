@@ -66,7 +66,12 @@ static int MapRotationClearFunc(lua_State* L)
 static int MapRotationGetNextMapFunc(lua_State* L)
 {
     const MapRotation& rotation = g_program->m_server->m_mapRotation;
-    auto& nextEntry = rotation.PeekNextEntry();
+    if (rotation.Empty())
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+    const MapRotationEntry nextEntry = rotation.PeekNextEntry();
     PushMapRotationEntry(L, nextEntry);
     return 1; // Return table { level, mode }
 }

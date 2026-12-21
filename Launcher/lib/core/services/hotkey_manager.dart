@@ -48,11 +48,21 @@ class HotKeyService {
       return;
     }
 
-    final state = await sl
-        .get<MaximaGameInstance>()
-        .clientService
-        .commonClient
-        .getInfo(Empty());
+    if (!sl.isRegistered<MaximaGameInstance>()) {
+      return;
+    }
+
+    CommonState state;
+    try {
+      state = await sl
+          .get<MaximaGameInstance>()
+          .clientService
+          .commonClient
+          .getInfo(Empty());
+    } catch (e) {
+      _logger.warning('Failed to query game info on hotkey: $e');
+      return;
+    }
 
     late String id;
     if (state.hasClient()) {
@@ -70,9 +80,10 @@ class HotKeyService {
         _logger.info('LAN hosting hotkey pressed');
         await windowManager.focus();
         router.goNamed('server_host', queryParameters: {'lan': '1'});
-        await navigatorKey.currentContext!
-            .read<ModerationCubit>()
-            .selectLocalServer();
+        final ctx = navigatorKey.currentContext;
+        if (ctx != null) {
+          await ctx.read<ModerationCubit>().selectLocalServer();
+        }
         return;
       }
 

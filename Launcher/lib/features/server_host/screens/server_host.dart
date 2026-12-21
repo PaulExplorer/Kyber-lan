@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/material.dart' as mt;
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kyber_launcher/core/config/colors.dart';
@@ -9,6 +11,7 @@ import 'package:kyber_launcher/core/services/app_settings.dart';
 import 'package:kyber_launcher/core/services/notification_service.dart';
 import 'package:kyber_launcher/features/kyber/providers/kyber_status_cubit.dart';
 import 'package:kyber_launcher/features/maxima/models/maxima_game_instance.dart';
+import 'package:kyber_launcher/features/maxima/services/maxima_instance_service.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_entry.dart';
 import 'package:kyber_launcher/features/server_browser/widgets/server_info_box/server_info_box.dart';
 import 'package:kyber_launcher/features/server_host/providers/host_search_cubit.dart';
@@ -23,6 +26,7 @@ import 'package:kyber_launcher/features/server_moderation/screens/server_moderat
 import 'package:kyber_launcher/features/tutorial/models/tutorials/server_host_tutorial.dart';
 import 'package:kyber_launcher/injection_container.dart';
 import 'package:kyber_launcher/gen/assets.gen.dart';
+import 'package:kyber_launcher/gen/fonts.gen.dart';
 import 'package:kyber_launcher/shared/ui/buttons/button.dart';
 import 'package:kyber_launcher/shared/ui/elements/kyber_input.dart';
 import 'package:kyber_launcher/shared/ui/elements/kyber_tab_bar.dart';
@@ -62,11 +66,25 @@ class _ServerHostState extends State<ServerHost> {
       return;
     }
     _initializedMode = true;
+    _syncMode(widget.lanMode);
+  }
 
+  @override
+  void didUpdateWidget(covariant ServerHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lanMode != widget.lanMode) {
+      _currentPage = widget.initialPage ?? 0;
+      _showLanCreateOverride = false;
+      createServer = widget.lanMode;
+      _syncMode(widget.lanMode);
+    }
+  }
+
+  void _syncMode(bool lanMode) {
     final moderationCubit = context.read<ModerationCubit>();
-    moderationCubit.setLanMode(widget.lanMode);
+    moderationCubit.setLanMode(lanMode);
 
-    if (widget.lanMode) {
+    if (lanMode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;
@@ -88,16 +106,26 @@ class _ServerHostState extends State<ServerHost> {
     }
   }
 
-  void _stopLanServer() {
+  Future<void> _stopLanServer() async {
     if (!sl.isRegistered<MaximaGameInstance>()) {
       return;
     }
 
+    final instance = sl.get<MaximaGameInstance>();
     try {
-      Process.killPid(sl.get<MaximaGameInstance>().pid);
+      Process.killPid(instance.pid);
     } catch (_) {}
 
-    sl.unregister<MaximaGameInstance>();
+    await sl.get<MaximaInstanceService>().removeInstance(instance);
+    if (sl.isRegistered<MaximaGameInstance>()) {
+      sl.unregister<MaximaGameInstance>();
+    }
+
+    if (!mounted) {
+      return;
+    }
+
+    context.read<ModerationCubit>().unloadServer();
     setState(() {
       _showLanCreateOverride = false;
       createServer = true;
@@ -279,10 +307,7 @@ class _ServerHostState extends State<ServerHost> {
                               .addSearchQuery,
                         ),
                       ),
-                      if ((widget.lanMode &&
-                              (state.selected || _showLanCreateOverride)) ||
-                          (!widget.lanMode &&
-                              (createServer || state.selected))) ...[
+                      if (widget.lanMode || createServer || state.selected) ...[
                         const SizedBox(width: 15),
                         SizedBox(
                           height: 33,
@@ -300,6 +325,11 @@ class _ServerHostState extends State<ServerHost> {
                               } else if (widget.lanMode &&
                                   _showLanCreateOverride) {
                                 setState(() => _showLanCreateOverride = false);
+                              } else if (widget.lanMode) {
+                                context.read<ModerationCubit>().setLanMode(
+                                  false,
+                                );
+                                context.go('/server_host');
                               } else {
                                 setState(() => createServer = false);
                               }
@@ -332,7 +362,7 @@ class _ServerHostState extends State<ServerHost> {
                       },
                       onConfigure: () =>
                           setState(() => _showLanCreateOverride = true),
-                      onStop: _stopLanServer,
+                      onStop: () => unawaited(_stopLanServer()),
                     );
                   }
 
@@ -394,7 +424,7 @@ class _ServerHostState extends State<ServerHost> {
 /// selected (e.g. after closing the moderation view), so the running
 /// server stays visible and manageable instead of apparently vanishing
 /// into the create page or the online server list.
-class _LanServerCard extends StatelessWidget {
+class _LanServerCard extends StatefulWidget {
   const _LanServerCard({
     required this.serverName,
     required this.map,
@@ -414,30 +444,117 @@ class _LanServerCard extends StatelessWidget {
   final VoidCallback onStop;
 
   @override
+  State<_LanServerCard> createState() => _LanServerCardState();
+}
+
+class _LanServerCardState extends State<_LanServerCard> {
+  List<String> _localIps = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadLocalIps());
+  }
+
+  Future<void> _loadLocalIps() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      final ips = interfaces
+          .expand((i) => i.addresses)
+          .map((a) => a.address)
+          .toList();
+      if (mounted) {
+        setState(() => _localIps = ips);
+      }
+    } catch (_) {}
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final ipText = _localIps.isEmpty ? 'UNKNOWN' : '${_localIps.first}:25200';
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('LAN SERVER (RUNNING)'),
-          const SizedBox(height: 16),
-          Text(serverName.isEmpty ? 'LAN Server' : serverName),
-          const SizedBox(height: 8),
-          Text('MAP: $map'),
-          Text('MODE: $mode'),
-          Text('PLAYERS: $playerCount'),
+          Text(
+            'LAN SERVER (RUNNING)',
+            style: TextStyle(
+              fontFamily: FontFamily.battlefrontUI,
+              fontSize: 14,
+              color: kActiveColor,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            (widget.serverName.isEmpty ? 'LAN Server' : widget.serverName)
+                .toUpperCase(),
+            style: const TextStyle(
+              fontFamily: FontFamily.battlefrontUI,
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+              color: kWhiteColor,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'ADDRESS: $ipText',
+            style: const TextStyle(
+              fontFamily: FontFamily.battlefrontUI,
+              fontSize: 15,
+              color: kWhiteColor,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'MAP: ${widget.map.isEmpty ? 'LOADING...' : widget.map}',
+            style: const TextStyle(
+              fontFamily: FontFamily.battlefrontUI,
+              fontSize: 15,
+              color: kInactiveColor,
+            ),
+          ),
+          Text(
+            'MODE: ${widget.mode.isEmpty ? '-' : widget.mode}',
+            style: const TextStyle(
+              fontFamily: FontFamily.battlefrontUI,
+              fontSize: 15,
+              color: kInactiveColor,
+            ),
+          ),
+          Text(
+            'PLAYERS: ${widget.playerCount}',
+            style: const TextStyle(
+              fontFamily: FontFamily.battlefrontUI,
+              fontSize: 15,
+              color: kInactiveColor,
+            ),
+          ),
           const SizedBox(height: 20),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
             children: [
-              KyberButton(text: 'OPEN SERVER', onPressed: onOpen),
-              const SizedBox(width: 15),
+              KyberButton(text: 'OPEN SERVER', onPressed: widget.onOpen),
+              if (_localIps.isNotEmpty)
+                KyberButton(
+                  text: 'COPY IP',
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _localIps.first));
+                    NotificationService.info(
+                      message: 'Copied ${_localIps.first} to clipboard',
+                    );
+                  },
+                ),
               KyberButton(
                 text: 'CONFIGURE / NEW SETUP',
-                onPressed: onConfigure,
+                onPressed: widget.onConfigure,
               ),
-              const SizedBox(width: 15),
-              KyberButton(text: 'STOP SERVER', onPressed: onStop),
+              KyberButton(text: 'STOP SERVER', onPressed: widget.onStop),
             ],
           ),
         ],

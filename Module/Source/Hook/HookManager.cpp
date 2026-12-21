@@ -57,6 +57,7 @@ void HookManager::CreateHook(Hook::Address target, LPVOID replacement)
 }
 void HookManager::EnableHook(Hook::Address target)
 {
+    const std::lock_guard<std::mutex> lock(hooksMutex);
     for (auto& hook : hooks)
     {
         if (hook.target == target)
@@ -68,6 +69,7 @@ void HookManager::EnableHook(Hook::Address target)
 }
 void HookManager::DisableHook(Hook::Address target)
 {
+    const std::lock_guard<std::mutex> lock(hooksMutex);
     for (auto& hook : hooks)
     {
         if (hook.target == target)
@@ -79,6 +81,7 @@ void HookManager::DisableHook(Hook::Address target)
 }
 void HookManager::RemoveHook(Hook::Address target)
 {
+    const std::lock_guard<std::mutex> lock(hooksMutex);
     for (auto it = hooks.begin(); it != hooks.end(); ++it)
     {
         if (it->target == target)
@@ -91,6 +94,7 @@ void HookManager::RemoveHook(Hook::Address target)
 }
 void HookManager::RemoveHooks()
 {
+    const std::lock_guard<std::mutex> lock(hooksMutex);
     for (auto& hook : hooks)
     {
         hook.uninstall();

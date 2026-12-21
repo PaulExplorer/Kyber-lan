@@ -36,6 +36,11 @@ Client::~Client()
 
 void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 {
+    if (message == nullptr || g_program == nullptr || g_program->m_server == nullptr)
+    {
+        return;
+    }
+
     if (!m_joining && !m_connected && !g_program->m_server->m_runningHosted)
     {
         return;
@@ -47,20 +52,29 @@ void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 
         if (message->playerName != nullptr)
         {
-            if (!m_joining && g_program->m_server->m_runningHosted)
+            std::string currentName(message->playerName);
+            static const std::string hostPrefix = "KyberHost:";
+            static const std::string authPrefix = "KyberAuthentication:";
+            const bool alreadyPrefixed =
+                currentName.rfind(hostPrefix, 0) == 0 || currentName.rfind(authPrefix, 0) == 0;
+
+            if (!alreadyPrefixed)
             {
-                // Local host joining its own server: mark the connection so
-                // the server does not treat the host as a remote player
-                // (e.g. for LAN server password enforcement).
-                std::string markedName = "KyberHost:" + std::string(message->playerName);
-                message->playerName = StringUtils::CopyWithArena(markedName);
-            }
-            else if (!m_joinToken.empty())
-            {
-                // LAN server password is presented through the join token:
-                // "KyberAuthentication:<password>\n<playerName>".
-                std::string encodedName = "KyberAuthentication:" + m_joinToken + "\n" + std::string(message->playerName);
-                message->playerName = StringUtils::CopyWithArena(encodedName);
+                if (!m_joining && g_program->m_server->m_runningHosted)
+                {
+                    // Local host joining its own server: mark the connection so
+                    // the server does not treat the host as a remote player
+                    // (e.g. for LAN server password enforcement).
+                    std::string markedName = hostPrefix + currentName;
+                    message->playerName = StringUtils::CopyWithArena(markedName);
+                }
+                else if (!m_joinToken.empty())
+                {
+                    // LAN server password is presented through the join token:
+                    // "KyberAuthentication:<password>\n<playerName>".
+                    std::string encodedName = authPrefix + m_joinToken + "\n" + currentName;
+                    message->playerName = StringUtils::CopyWithArena(encodedName);
+                }
             }
         }
 
@@ -79,6 +93,11 @@ void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 
 void Client::AttemptJoinVoip()
 {
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->m_onlineMode)
+    {
+        return;
+    }
+
     if (m_voipManager == nullptr || !m_voipManager->IsLoggedIn() ||
         g_program->m_server->m_socketSpawnInfo.serverName.empty() || m_voipManager->IsConnected())
     {

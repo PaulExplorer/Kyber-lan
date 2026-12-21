@@ -5,6 +5,7 @@
 
 #include <Base/Log.h>
 #include <Core/Program.h>
+#include <Core/ThreadExecutor.h>
 #include <Utilities/StringUtils.h>
 
 #include <grpcpp/support/status.h>
@@ -20,6 +21,18 @@ ServerUnaryReactor* ServerInterfaceService::StartServer(
     CallbackServerContext* context, const StartServerRequest* request, ServerState* response)
 {
     ServerUnaryReactor* reactor = context->DefaultReactor();
+
+    if (g_program == nullptr || g_program->m_server == nullptr)
+    {
+        reactor->Finish(Status(grpc::StatusCode::UNAVAILABLE, "Server is not initialized"));
+        return reactor;
+    }
+
+    if (request->maprotation().empty())
+    {
+        reactor->Finish(Status(grpc::StatusCode::INVALID_ARGUMENT, "Map rotation cannot be empty"));
+        return reactor;
+    }
 
     g_program->m_server->m_mapRotation.Reset();
     for (const auto& entry : request->maprotation())
@@ -38,7 +51,19 @@ ServerUnaryReactor* ServerInterfaceService::StartServer(
 
     info.maxPlayers = request->maxplayers();
 
-    g_program->m_server->Start(info);
+    if (g_threadExecutor == nullptr)
+    {
+        reactor->Finish(Status(grpc::StatusCode::UNAVAILABLE, "Thread executor is not initialized"));
+        return reactor;
+    }
+
+    const GameThread targetThread = g_program->m_isDedicatedServer ? GameThread_Server : GameThread_Client;
+    g_threadExecutor->Queue(targetThread, [info]() {
+        if (g_program != nullptr && g_program->m_server != nullptr)
+        {
+            g_program->m_server->Start(info);
+        }
+    });
 
     reactor->Finish(Status::OK);
     return reactor;
@@ -49,10 +74,29 @@ ServerUnaryReactor* ServerInterfaceService::LoadLevel(
 {
     KYBER_LOG(Info, "[Server] Loading remotely requested level");
 
-    const auto& setup = request->levelsetup();
-    g_program->m_server->LoadNextLevel(setup.map().c_str(), setup.mode().c_str());
+    const std::string map = request->levelsetup().map();
+    const std::string mode = request->levelsetup().mode();
 
     ServerUnaryReactor* reactor = context->DefaultReactor();
+    if (map.empty() || mode.empty())
+    {
+        reactor->Finish(Status(grpc::StatusCode::INVALID_ARGUMENT, "Map and mode must be non-empty"));
+        return reactor;
+    }
+
+    if (g_threadExecutor == nullptr)
+    {
+        reactor->Finish(Status(grpc::StatusCode::UNAVAILABLE, "Thread executor is not initialized"));
+        return reactor;
+    }
+
+    g_threadExecutor->Queue(GameThread_Server, [map, mode]() {
+        if (g_program != nullptr && g_program->m_server != nullptr && g_program->m_server->IsRunning())
+        {
+            g_program->m_server->LoadNextLevel(map.c_str(), mode.c_str());
+        }
+    });
+
     reactor->Finish(Status::OK);
     return reactor;
 }

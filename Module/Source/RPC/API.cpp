@@ -79,7 +79,12 @@ API::API(std::string token)
     
     std::shared_ptr<Channel> channel = grpc::CreateChannel(rpcUri, credentials);
 
-    m_stateListenerThread = std::thread(ListenToStateChanges, channel);
+    const char* onlineModeEnv = std::getenv("KYBER_ONLINE_MODE");
+    const bool isOffline = (onlineModeEnv != nullptr && std::string(onlineModeEnv) == "0") || token == "lan";
+    if (!isOffline)
+    {
+        m_stateListenerThread = std::thread(ListenToStateChanges, channel);
+    }
 
     m_clientServer = std::make_unique<ClientServerAPI>(channel, &m_asyncManager, token);
     m_proxy = std::make_unique<ProxyAPI>(channel, token);

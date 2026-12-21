@@ -389,8 +389,15 @@ void MessageManagerDispatchMessageHk(void* inst, Message* message)
             g_program->m_scriptManager->GetEventManager().Fire("Level:Complete");
         }
 
-        MapRotationEntry rotation = g_program->m_server->m_mapRotation.GetNextEntry();
-        g_program->m_server->LoadNextLevel(rotation.level.c_str(), rotation.mode.c_str());
+        if (!g_program->m_server->m_mapRotation.Empty())
+        {
+            MapRotationEntry rotation = g_program->m_server->m_mapRotation.GetNextEntry();
+            g_program->m_server->LoadNextLevel(rotation.level.c_str(), rotation.mode.c_str());
+        }
+        else
+        {
+            KYBER_LOG(Warning, "[Server] Map rotation is empty; cannot load next level");
+        }
     }
     else if (name == "ServerLevelLoadedMessage")
     {
@@ -421,11 +428,17 @@ void MessageManagerDispatchMessageHk(void* inst, Message* message)
 
         if (g_program->m_server->IsRunning())
         {
-            g_program->m_server->m_persistenceManager->SavePlayerStats(msg->m_player);
+            if (g_program->m_server->m_onlineMode)
+            {
+                g_program->m_server->m_persistenceManager->SavePlayerStats(msg->m_player);
+            }
 
+            g_program->m_server->UpdateInfoSnapshot();
             g_program->GetAPI()->GetServerManagement()->SendPlayerList();
+            const char* safeName = (msg->m_player != nullptr && msg->m_player->m_name != nullptr) ? msg->m_player->m_name : "Unknown";
+            const uint64_t safeId = msg->m_player != nullptr ? msg->m_player->m_onlineId.m_nativeData : 0;
             g_program->GetAPI()->GetServerManagement()->SendConsoleMessage(
-                StringUtils::Format("%s (%llu) left the server", msg->m_player->m_name, msg->m_player->m_onlineId.m_nativeData));
+                StringUtils::Format("%s (%llu) left the server", safeName, safeId));
 
             ServerPlayerDisconnectedEvent* disconnectedEvent = new (FB_SERVER_ARENA) ServerPlayerDisconnectedEvent();
             disconnectedEvent->player = msg->m_player;

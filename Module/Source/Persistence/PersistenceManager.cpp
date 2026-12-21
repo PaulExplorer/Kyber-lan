@@ -124,12 +124,16 @@ void LoadPlayerPersistenceHk(void* inst, ServerPlayer* player)
 PlayerStatsMap ExtractPlayerStats(ServerPlayer* player)
 {
     PlayerStatsMap stats;
-    if (player->IsAIPlayer() || player->IsSpectator())
+    if (player == nullptr || player->IsAIPlayer() || player->IsSpectator())
     {
         return stats;
     }
 
     PersistenceServerPlayerExtent* extent = player->GetPersistenceServerPlayerExtent();
+    if (extent == nullptr || extent->m_persistentStorage == nullptr || extent->m_persistentStorage->m_template == nullptr)
+    {
+        return stats;
+    }
     PersistentStorage* storage = extent->m_persistentStorage;
 
     uint32_t count = storage->m_template->GetCount();
@@ -228,6 +232,11 @@ PersistenceManager::PersistenceManager()
 
 void PersistenceManager::LoadPlayerStats(void* persistenceInst, ServerPlayer* player)
 {
+    if (player == nullptr || g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->m_onlineMode)
+    {
+        return;
+    }
+
     m_database->Load(player->m_onlineId, [persistenceInst, player](PlayerStatsMap stats) {
         KYBER_LOG(Info, "[Persistence] Persistence loaded, applying...");
         ApplyPlayerStats(persistenceInst, player, stats);
@@ -236,7 +245,8 @@ void PersistenceManager::LoadPlayerStats(void* persistenceInst, ServerPlayer* pl
 
 void PersistenceManager::SavePlayerStats(ServerPlayer* player)
 {
-    if (player->IsAIPlayer() || player->IsSpectator())
+    if (player == nullptr || player->IsAIPlayer() || player->IsSpectator() ||
+        g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->m_onlineMode)
     {
         return;
     }
@@ -246,6 +256,11 @@ void PersistenceManager::SavePlayerStats(ServerPlayer* player)
 
 void PersistenceManager::SavePlayerStats(ServerPlayer* player, const PlayerStatsMap& stats)
 {
+    if (player == nullptr || g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->m_onlineMode)
+    {
+        return;
+    }
+
     m_database->Save(player->m_onlineId, stats);
 }
 

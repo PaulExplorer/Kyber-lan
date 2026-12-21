@@ -12,27 +12,35 @@ class IngameActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final lanMode = context.select<ModerationCubit, bool>(
+      (cubit) => cubit.state.lanMode,
+    );
+
     return KyberTable(
       itemStyle: const TextStyle(fontSize: 17),
       items: [
-        KyberTableItem.button(
-          title: 'START GAME',
-          text: 'START',
-          onClick: () async {
-            final cubit = context.read<ModerationCubit>();
-            if (cubit.state.players.length < 2) {
-              final result = await showKyberDialog(
-                context: context,
-                builder: (context) => const NotEnoughPlayersDialog(),
-              );
-              if (result == null || result != true) {
+        if (!lanMode)
+          KyberTableItem.button(
+            title: 'START GAME',
+            text: 'START',
+            onClick: () async {
+              final cubit = context.read<ModerationCubit>();
+              if (cubit.state.players.length < 2) {
+                final result = await showKyberDialog(
+                  context: context,
+                  builder: (context) => const NotEnoughPlayersDialog(),
+                );
+                if (result == null || result != true) {
+                  return;
+                }
+              }
+
+              if (!context.mounted) {
                 return;
               }
-            }
-
-            context.read<ModerationCubit>().sendCommand('/Kyber.startgame');
-          },
-        ),
+              context.read<ModerationCubit>().sendCommand('/Kyber.startgame');
+            },
+          ),
         KyberTableItem.button(
           title: 'SKIP MAP',
           text: 'SKIP',
@@ -52,7 +60,7 @@ class IngameActions extends StatelessWidget {
               ),
             );
 
-            if (result == null) {
+            if (result == null || !context.mounted) {
               return;
             }
 
@@ -61,13 +69,14 @@ class IngameActions extends StatelessWidget {
             );
           },
         ),
-        KyberTableItem.button(
-          title: 'Pause Timer',
-          text: 'PAUSE',
-          onClick: () {
-            context.read<ModerationCubit>().sendCommand('/Kyber.ToggleTimer');
-          },
-        ),
+        if (!lanMode)
+          KyberTableItem.button(
+            title: 'Pause Timer',
+            text: 'PAUSE',
+            onClick: () {
+              context.read<ModerationCubit>().sendCommand('/Kyber.ToggleTimer');
+            },
+          ),
       ],
     );
   }
