@@ -709,12 +709,18 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
         ServerPlayer* player = inst->GetPlayer();
         if (player != nullptr)
         {
-            // Mirror the online path: without an ID here every LAN player
-            // would share onlineId 0, breaking team swaps/kicks by ID.
-            static uint64_t s_nextLanPlayerId = 1;
-            player->m_onlineId.m_nativeData = s_nextLanPlayerId++;
-            memset(player->m_onlineId.m_id, 0, sizeof(OnlineId::m_id));
-            strncpy(player->m_onlineId.m_id, player->m_name, sizeof(OnlineId::m_id) - 1);
+            // Only assign a synthetic ID when the engine gave the player
+            // none: overwriting a real online ID breaks end-of-round
+            // stats/profile processing on connected clients (the ID is
+            // replicated), which crashed LAN clients at every match end.
+            if (player->m_onlineId.m_nativeData == 0)
+            {
+                static uint64_t s_nextLanPlayerId = 1;
+                player->m_onlineId.m_nativeData = s_nextLanPlayerId++;
+                memset(player->m_onlineId.m_id, 0, sizeof(OnlineId::m_id));
+                strncpy(player->m_onlineId.m_id, player->m_name, sizeof(OnlineId::m_id) - 1);
+            }
+            KYBER_LOG(Info, "[Server] Player " << player->m_name << " onlineId=" << player->m_onlineId.m_nativeData);
 
             server->InitializePlayer(player);
 
