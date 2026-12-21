@@ -6,6 +6,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kyber_launcher/core/config/colors.dart';
 import 'package:kyber_launcher/core/services/app_settings.dart';
+import 'package:kyber_launcher/core/services/notification_service.dart';
 import 'package:kyber_launcher/features/kyber/providers/kyber_status_cubit.dart';
 import 'package:kyber_launcher/features/maxima/models/maxima_game_instance.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_entry.dart';
@@ -71,9 +72,17 @@ class _ServerHostState extends State<ServerHost> {
           return;
         }
         final status = context.read<KyberStatusCubit>().state;
-        if (status is KyberStatusHosting) {
+        if (status is KyberStatusHosting && status.serverState.id.isEmpty) {
           setState(() => createServer = false);
           context.read<ModerationCubit>().selectLocalServer();
+        } else if (status is KyberStatusHosting) {
+          // Server actually came up online; open its online moderation
+          // view instead of forcing the LAN view onto it.
+          setState(() => createServer = false);
+          context.read<ModerationCubit>().setLanMode(false);
+          context.read<ModerationCubit>().selectServer(
+            serverId: status.serverState.id,
+          );
         }
       });
     }
@@ -125,8 +134,23 @@ class _ServerHostState extends State<ServerHost> {
             createServer = false;
             _showLanCreateOverride = false;
           });
-          if (widget.lanMode) {
+          if (widget.lanMode && state.serverState.id.isEmpty) {
             context.read<ModerationCubit>().selectLocalServer();
+          } else if (widget.lanMode) {
+            // The module came up in online mode despite a LAN launch (its
+            // KYBER_ONLINE_MODE env var did not reach the game process,
+            // e.g. EA App was already running). Switch this page to online
+            // moderation for the server that actually started and warn, so
+            // LAN clients are not silently kicked for a missing token.
+            NotificationService.warning(
+              message:
+                  'Server started in ONLINE mode instead of LAN. '
+                  'Stop it and relaunch via LAN SERVER if you meant LAN.',
+            );
+            context.read<ModerationCubit>().setLanMode(false);
+            context.read<ModerationCubit>().selectServer(
+              serverId: state.serverState.id,
+            );
           } else {
             context.read<ModerationCubit>().selectServer(
               serverId: state.serverState.id,
