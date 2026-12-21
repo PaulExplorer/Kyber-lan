@@ -79,8 +79,7 @@ API::API(std::string token)
     
     std::shared_ptr<Channel> channel = grpc::CreateChannel(rpcUri, credentials);
 
-    const char* onlineModeEnv = std::getenv("KYBER_ONLINE_MODE");
-    const bool isOffline = (onlineModeEnv != nullptr && std::string(onlineModeEnv) == "0") || token == "lan";
+    const bool isOffline = PlatformUtils::GetEnv("KYBER_ONLINE_MODE", "1") == "0" || token == "lan";
     if (!isOffline)
     {
         m_stateListenerThread = std::thread(ListenToStateChanges, channel);

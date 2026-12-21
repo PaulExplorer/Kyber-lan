@@ -9,6 +9,7 @@
 #include <Base/Log.h>
 
 #include <cassert>
+#include <ios>
 
 namespace Kyber
 {
