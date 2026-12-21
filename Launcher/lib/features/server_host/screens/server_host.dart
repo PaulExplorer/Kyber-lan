@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/material.dart' as mt;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kyber_launcher/core/config/colors.dart';
+import 'package:kyber_launcher/core/services/app_settings.dart';
 import 'package:kyber_launcher/features/kyber/providers/kyber_status_cubit.dart';
+import 'package:kyber_launcher/features/maxima/models/maxima_game_instance.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_entry.dart';
 import 'package:kyber_launcher/features/server_browser/widgets/server_info_box/server_info_box.dart';
 import 'package:kyber_launcher/features/server_host/providers/host_search_cubit.dart';
@@ -16,6 +20,7 @@ import 'package:kyber_launcher/features/server_moderation/providers/moderation_s
 import 'package:kyber_launcher/features/server_moderation/screens/moderation_server_list.dart';
 import 'package:kyber_launcher/features/server_moderation/screens/server_moderation.dart';
 import 'package:kyber_launcher/features/tutorial/models/tutorials/server_host_tutorial.dart';
+import 'package:kyber_launcher/injection_container.dart';
 import 'package:kyber_launcher/gen/assets.gen.dart';
 import 'package:kyber_launcher/shared/ui/buttons/button.dart';
 import 'package:kyber_launcher/shared/ui/elements/kyber_input.dart';
@@ -40,6 +45,7 @@ class _ServerHostState extends State<ServerHost> {
   bool showClose = false;
   bool createServer = false;
   bool _initializedMode = false;
+  bool _showLanCreateOverride = false;
 
   @override
   void initState() {
@@ -73,11 +79,38 @@ class _ServerHostState extends State<ServerHost> {
     }
   }
 
+  void _stopLanServer() {
+    if (!sl.isRegistered<MaximaGameInstance>()) {
+      return;
+    }
+
+    try {
+      Process.killPid(sl.get<MaximaGameInstance>().pid);
+    } catch (_) {}
+
+    sl.unregister<MaximaGameInstance>();
+    setState(() {
+      _showLanCreateOverride = false;
+      createServer = true;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final moderationState = context.watch<ModerationCubit>().state;
+    final kyberStatus = context.watch<KyberStatusCubit>().state;
+    // While a LAN server is running, show it as a card (like an entry in
+    // the created-servers list) instead of falling back to the create page
+    // or the online server list after closing the moderation view.
+    final showLanCard =
+        widget.lanMode &&
+        !moderationState.selected &&
+        !_showLanCreateOverride &&
+        kyberStatus is KyberStatusHosting &&
+        kyberStatus.serverState.id.isEmpty;
     final showCreate =
-        createServer || (widget.lanMode && !moderationState.selected);
+        !showLanCard &&
+        (createServer || (widget.lanMode && !moderationState.selected));
 
     return BlocListener<KyberStatusCubit, KyberStatusState>(
       listenWhen: (previous, current) =>
@@ -88,7 +121,10 @@ class _ServerHostState extends State<ServerHost> {
           Logger(
             'server_host',
           ).info('Detected hosting status (${state.serverState.id})');
-          setState(() => createServer = false);
+          setState(() {
+            createServer = false;
+            _showLanCreateOverride = false;
+          });
           if (widget.lanMode) {
             context.read<ModerationCubit>().selectLocalServer();
           } else {
@@ -114,7 +150,7 @@ class _ServerHostState extends State<ServerHost> {
                 builder: (context, state) {
                   return Row(
                     children: [
-                      if (!showCreate && !state.selected) ...[
+                      if (!showCreate && !state.selected && !showLanCard) ...[
                         KyberButton(
                           icon: const Icon(mt.Icons.add),
                           text: 'NEW',
@@ -219,7 +255,8 @@ class _ServerHostState extends State<ServerHost> {
                               .addSearchQuery,
                         ),
                       ),
-                      if ((widget.lanMode && state.selected) ||
+                      if ((widget.lanMode &&
+                              (state.selected || _showLanCreateOverride)) ||
                           (!widget.lanMode &&
                               (createServer || state.selected))) ...[
                         const SizedBox(width: 15),
@@ -236,6 +273,9 @@ class _ServerHostState extends State<ServerHost> {
                                 if (widget.lanMode) {
                                   setState(() => createServer = true);
                                 }
+                              } else if (widget.lanMode &&
+                                  _showLanCreateOverride) {
+                                setState(() => _showLanCreateOverride = false);
                               } else {
                                 setState(() => createServer = false);
                               }
@@ -254,6 +294,24 @@ class _ServerHostState extends State<ServerHost> {
               divider: showCreate || moderationState.selected,
               content: BlocBuilder<ModerationCubit, ModerationServerState>(
                 builder: (context, state) {
+                  if (showLanCard) {
+                    final serverState =
+                        (kyberStatus as KyberStatusHosting).serverState;
+                    return _LanServerCard(
+                      serverName: Preferences.hostServer.name,
+                      map: serverState.levelsetup.map,
+                      mode: serverState.levelsetup.mode,
+                      playerCount: serverState.playerList.length,
+                      onOpen: () {
+                        setState(() => _showLanCreateOverride = false);
+                        context.read<ModerationCubit>().selectLocalServer();
+                      },
+                      onConfigure: () =>
+                          setState(() => _showLanCreateOverride = true),
+                      onStop: _stopLanServer,
+                    );
+                  }
+
                   if (showCreate) {
                     return [
                       const MapRotationPage(),
@@ -301,6 +359,62 @@ class _ServerHostState extends State<ServerHost> {
                 return const HostingDefaultCard();
               },
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Card shown in the Host tab while a LAN server is running but not
+/// selected (e.g. after closing the moderation view), so the running
+/// server stays visible and manageable instead of apparently vanishing
+/// into the create page or the online server list.
+class _LanServerCard extends StatelessWidget {
+  const _LanServerCard({
+    required this.serverName,
+    required this.map,
+    required this.mode,
+    required this.playerCount,
+    required this.onOpen,
+    required this.onConfigure,
+    required this.onStop,
+  });
+
+  final String serverName;
+  final String map;
+  final String mode;
+  final int playerCount;
+  final VoidCallback onOpen;
+  final VoidCallback onConfigure;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('LAN SERVER (RUNNING)'),
+          const SizedBox(height: 16),
+          Text(serverName.isEmpty ? 'LAN Server' : serverName),
+          const SizedBox(height: 8),
+          Text('MAP: $map'),
+          Text('MODE: $mode'),
+          Text('PLAYERS: $playerCount'),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              KyberButton(text: 'OPEN SERVER', onPressed: onOpen),
+              const SizedBox(width: 15),
+              KyberButton(
+                text: 'CONFIGURE / NEW SETUP',
+                onPressed: onConfigure,
+              ),
+              const SizedBox(width: 15),
+              KyberButton(text: 'STOP SERVER', onPressed: onStop),
+            ],
           ),
         ],
       ),
