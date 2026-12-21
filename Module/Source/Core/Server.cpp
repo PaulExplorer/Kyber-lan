@@ -653,6 +653,7 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
         Server* server = g_program->m_server;
         std::string playerName = message->playerName != nullptr ? message->playerName : "";
         bool isLocalHost = false;
+        bool wrongModeFormat = false;
         std::string presentedPassword;
 
         // Offline clients present the LAN server password (if any) through
@@ -677,8 +678,13 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
             }
             else
             {
+                // A client launched in online mode presents an online join
+                // token instead of our "<password>\n<name>" format. Its
+                // player name cannot be recovered from the token, so fall
+                // back to a placeholder instead of an empty name.
+                wrongModeFormat = true;
                 presentedPassword = rest;
-                playerName = "";
+                playerName = "Player-" + rest.substr(0, std::min<size_t>(rest.size(), 8));
             }
         }
 
@@ -689,7 +695,9 @@ bool ServerConnectionOnCreatePlayerMessageHk(ServerConnection* inst, NetworkCrea
             if (!requiredPassword.empty() && presentedPassword != requiredPassword)
             {
                 KYBER_LOG(Warning, "[Server] Kicking '" << playerName << "' for invalid LAN server password");
-                inst->SafeDisconnect("Invalid server password.");
+                inst->SafeDisconnect(wrongModeFormat
+                                         ? "This is a LAN server. Please join via LAN Play -> JOIN in the launcher."
+                                         : "Invalid server password.");
                 return false;
             }
         }
