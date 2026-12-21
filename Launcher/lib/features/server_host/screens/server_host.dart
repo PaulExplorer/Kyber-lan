@@ -323,8 +323,8 @@ class _ServerHostState extends State<ServerHost> {
                         (kyberStatus as KyberStatusHosting).serverState;
                     return _LanServerCard(
                       serverName: Preferences.hostServer.name,
-                      map: serverState.levelsetup.map,
-                      mode: serverState.levelsetup.mode,
+                      map: serverState.levelSetup.map,
+                      mode: serverState.levelSetup.mode,
                       playerCount: serverState.playerList.length,
                       onOpen: () {
                         setState(() => _showLanCreateOverride = false);
