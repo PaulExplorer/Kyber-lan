@@ -1220,8 +1220,8 @@ void Server::Stop()
         UDPSocket* socket = m_socketManager->m_sockets.back();
         if (socket != nullptr && socket != m_natClient)
         {
+            // SocketManager::Close already closes the underlying UDPSocket.
             m_socketManager->Close(socket);
-            socket->Close();
         }
     }
 }

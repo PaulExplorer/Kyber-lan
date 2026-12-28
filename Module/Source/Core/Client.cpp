@@ -11,6 +11,7 @@
 #include <SDK/Funcs.h>
 
 #include <optional>
+#include <utility>
 
 namespace Kyber
 {
@@ -247,6 +248,7 @@ __int64 ClientStateChangeHk(__int64 inst, ClientState currentClientState, Client
             Settings<ClientSettings>("Client")->ServerIp = const_cast<char*>(StringUtils::CopyWithArena(""));
         }
 
+        g_program->m_client->OnClientStartup();
         server->OnClientStartup();
 
         firstStartup = false;
@@ -434,12 +436,30 @@ __int64 ClientAuthHk(__int64 a1, OnlineId* a2, unsigned int a3)
     return result;
 }
 
+void Client::OnClientStartup()
+{
+    if (!m_pendingJoin.has_value())
+    {
+        return;
+    }
+
+    PendingJoinInfo info = std::move(*m_pendingJoin);
+    m_pendingJoin.reset();
+    JoinServer(info.id, info.ip, info.port, info.spectate, info.proxied, false);
+}
+
 void Client::OnEvent(const Event& event)
 {
     if (event.is<MainLoopInitJoinServerEvent>())
     {
         const auto& e = event.as<MainLoopInitJoinServerEvent>();
-        JoinServer(e.id, e.ip, e.port, e.spectate, e.proxied, false);
+        PendingJoinInfo pending;
+        pending.id = e.id;
+        pending.ip = e.ip;
+        pending.port = e.port;
+        pending.spectate = e.spectate;
+        pending.proxied = e.proxied;
+        m_pendingJoin = std::move(pending);
     }
 }
 
