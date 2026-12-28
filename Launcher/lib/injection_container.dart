@@ -40,7 +40,7 @@ void initializeDependencies() {
     )
     ..registerSingletonAsync<KyberMapService>(KyberMapService().getInstance)
     ..registerSingletonAsync<VivoxService>(VivoxService().getInstance)
-    ..registerSingletonAsync<NexusModsService>(NexusModsService.getInstance);
+    ..registerSingletonAsync<NexusModsService>(NexusModsService().getInstance);
 
   unawaited(sl.get<LanDiscoveryService>().start());
 }
