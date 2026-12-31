@@ -382,21 +382,28 @@ void MessageManagerDispatchMessageHk(void* inst, Message* message)
     }
     else if (name == "ServerLevelCompletedMessage")
     {
-        KYBER_LOG(Info, "[Server] Game ended, moving to next level");
-
-        if (g_program->m_scriptManager != nullptr)
+        if (g_program->m_server == nullptr || !g_program->m_server->m_levelLoaded)
         {
-            g_program->m_scriptManager->GetEventManager().Fire("Level:Complete");
-        }
-
-        if (!g_program->m_server->m_mapRotation.Empty())
-        {
-            MapRotationEntry rotation = g_program->m_server->m_mapRotation.GetNextEntry();
-            g_program->m_server->LoadNextLevel(rotation.level.c_str(), rotation.mode.c_str());
+            KYBER_LOG(Warning, "[Server] Ignoring duplicate ServerLevelCompletedMessage while a level transition is already in progress");
         }
         else
         {
-            KYBER_LOG(Warning, "[Server] Map rotation is empty; cannot load next level");
+            KYBER_LOG(Info, "[Server] Game ended, moving to next level");
+
+            if (g_program->m_scriptManager != nullptr)
+            {
+                g_program->m_scriptManager->GetEventManager().Fire("Level:Complete");
+            }
+
+            if (!g_program->m_server->m_mapRotation.Empty())
+            {
+                MapRotationEntry rotation = g_program->m_server->m_mapRotation.GetNextEntry();
+                g_program->m_server->LoadNextLevel(rotation.level.c_str(), rotation.mode.c_str());
+            }
+            else
+            {
+                KYBER_LOG(Warning, "[Server] Map rotation is empty; cannot load next level");
+            }
         }
     }
     else if (name == "ServerLevelLoadedMessage")
