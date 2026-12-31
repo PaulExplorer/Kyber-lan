@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:get_it/get_it.dart';
 import 'package:kyber/kyber.dart';
 import 'package:kyber_launcher/core/services/app_settings.dart';
@@ -13,6 +15,7 @@ import 'package:kyber_launcher/features/mods/services/level_declaration_service.
 import 'package:kyber_launcher/features/mods/services/mod_service.dart';
 import 'package:kyber_launcher/features/nexusmods/services/nexusmods_service.dart';
 import 'package:kyber_launcher/features/plugin_manager/services/plugin_manager.dart';
+import 'package:kyber_launcher/features/server_browser/services/lan_discovery_service.dart';
 
 final GetIt sl = GetIt.instance;
 
@@ -30,6 +33,7 @@ void initializeDependencies() {
     ..registerSingleton<VoipService>(VoipService().getInstance())
     ..registerSingleton<PluginManager>(PluginManager())
     ..registerSingleton<LevelDeclarationService>(LevelDeclarationService())
+    ..registerSingleton<LanDiscoveryService>(LanDiscoveryService())
     ..registerSingletonAsync<ModService>(ModService.getInstance)
     ..registerSingletonAsync<DownloadOrchestrator>(
       DownloadOrchestrator.getInstance,
@@ -37,4 +41,6 @@ void initializeDependencies() {
     ..registerSingletonAsync<KyberMapService>(KyberMapService().getInstance)
     ..registerSingletonAsync<VivoxService>(VivoxService().getInstance)
     ..registerSingletonAsync<NexusModsService>(NexusModsService().getInstance);
+
+  unawaited(sl.get<LanDiscoveryService>().start());
 }

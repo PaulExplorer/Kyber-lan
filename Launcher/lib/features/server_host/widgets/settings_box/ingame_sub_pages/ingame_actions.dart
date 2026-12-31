@@ -30,6 +30,9 @@ class IngameActions extends StatelessWidget {
               }
             }
 
+            if (!context.mounted) {
+              return;
+            }
             context.read<ModerationCubit>().sendCommand('/Kyber.startgame');
           },
         ),
@@ -52,7 +55,7 @@ class IngameActions extends StatelessWidget {
               ),
             );
 
-            if (result == null) {
+            if (result == null || !context.mounted) {
               return;
             }
 

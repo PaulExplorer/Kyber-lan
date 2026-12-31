@@ -53,13 +53,16 @@ class LauncherService extends LauncherCommonServiceBase {
 
   @override
   Future<Empty> onServerJoined(ServiceCall call, Empty request) async {
-    final context = navigatorKey.currentContext!;
-    context.read<KyberStatusCubit>()
-      ..joined = true
-      ..onTick();
+    final context = navigatorKey.currentContext;
+    if (context == null) {
+      return Future.value(Empty());
+    }
+
+    final statusCubit = context.read<KyberStatusCubit>()..joined = true;
+    await statusCubit.onTick();
 
     final sessionCubit = context.read<SessionCubit>();
-    final kyberStatus = context.read<KyberStatusCubit>().state;
+    final kyberStatus = statusCubit.state;
     String? serverId;
 
     if (kyberStatus is KyberStatusPlaying) {
@@ -103,14 +106,17 @@ class LauncherService extends LauncherCommonServiceBase {
 
   @override
   Future<Empty> onServerLeft(ServiceCall call, Empty request) async {
-    navigatorKey.currentContext!.read<KyberStatusCubit>()
-      ..joined = false
-      ..onTick();
+    final context = navigatorKey.currentContext;
+    if (context == null) {
+      return Future.value(Empty());
+    }
 
-    final context = navigatorKey.currentContext!;
+    final statusCubit = context.read<KyberStatusCubit>()..joined = false;
+    await statusCubit.onTick();
+
     final stateCubit = context.read<SessionCubit>()..leaveGame();
 
-    final kyberStatus = context.read<KyberStatusCubit>().state;
+    final kyberStatus = statusCubit.state;
     if (kyberStatus is KyberStatusHosting &&
         kyberStatus.server?.id.isNotEmpty == true) {
       await stateCubit.cancelJoinGame();

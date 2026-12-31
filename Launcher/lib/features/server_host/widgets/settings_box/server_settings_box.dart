@@ -42,20 +42,22 @@ class _ServerSettingsBoxState extends State<ServerSettingsBox> {
         final state = context.read<ModerationCubit>().state;
         if (!state.selected &&
             (state.id == null || (state.lanMode && state.id!.isEmpty))) {
-          Preferences.hostServer.name =
-              hostingForm.currentState?.fields['serverName']?.value as String;
+          final fields = hostingForm.currentState?.fields;
+          if (fields == null) {
+            return;
+          }
+          final serverName = fields['serverName']?.value as String?;
+          if (serverName != null) {
+            Preferences.hostServer.name = serverName;
+          }
           Preferences.hostServer.description =
-              (hostingForm.currentState?.fields['description']?.value ?? '')
-                  as String;
+              (fields['description']?.value ?? '') as String;
           Preferences.hostServer.password =
-              (hostingForm.currentState?.fields['password']?.value ?? '')
-                  as String;
+              (fields['password']?.value ?? '') as String;
           Preferences.hostServer.maxPlayers =
-              (hostingForm.currentState?.fields['maxPlayers']?.value ?? 40)
-                  as int;
+              (fields['maxPlayers']?.value ?? 40) as int;
           Preferences.hostServer.maxSpectators =
-              (hostingForm.currentState?.fields['maxSpectators']?.value ?? 0)
-                  as int;
+              (fields['maxSpectators']?.value ?? 0) as int;
         }
       },
       child: Column(

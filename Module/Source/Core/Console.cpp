@@ -62,74 +62,47 @@ void ConsoleRegistry_registerInstanceMethod(FastDelegate1<ConsoleContext&, void>
 
 void RestartCommand(ConsoleContext& cc)
 {
-    Server_setCompleted();
-}
-
-// The engine/SDK exposes no dedicated "start game" entry point: a round
-// starts automatically when its level finishes loading, and the rotation
-// advances on its own when a round ends. There is therefore nothing to
-// force here. Reloading the current level (the previous behaviour) either
-// showed a pointless extra loading screen or, when pressed during a level
-// transition at the end of a round, crashed connected clients.
-void StartGameCommand(ConsoleContext& cc)
-{
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_serverInstance == nullptr)
     {
         cc << "This is a server command, and you aren't running a server!";
-        return;
-    }
-
-    if (g_program->m_server->m_currentLevel.empty())
-    {
-        cc << "No level is currently loaded to start";
         return;
     }
 
     if (!g_program->m_server->m_levelLoaded)
     {
-        KYBER_LOG(Info, "[Console] Start requested while level is loading; the round will start automatically once loaded");
-        cc << "Level is still loading; the game will start automatically";
+        KYBER_LOG(Warning, "[Console] Ignoring Restart while level is still loading");
+        cc << "Level is still loading; please wait before skipping";
         return;
     }
 
-    KYBER_LOG(Info, "[Console] Start requested; game already running on " << g_program->m_server->m_currentLevel << " (" << g_program->m_server->m_currentMode << ")");
-    cc << "Game is already running on " << g_program->m_server->m_currentLevel;
-}
-
-// The SDK exposes no match-timer handle. The only engine pause flag is
-// ClientSettings.PauseGameOnStartUp, so toggling the timer flips that flag
-// (and logs it) as the best available equivalent.
-void ToggleTimerCommand(ConsoleContext& cc)
-{
-    if (!g_program->m_server->IsRunning())
+    if (g_program->m_server->m_levelCompleting.exchange(true))
     {
-        cc << "This is a server command, and you aren't running a server!";
+        KYBER_LOG(Info, "[Console] Level completion is already in progress");
+        cc << "Level transition is already in progress";
         return;
     }
 
-    ClientSettings* clientSettings = Settings<ClientSettings>("Client");
-    if (clientSettings == nullptr)
-    {
-        cc << "Client settings are not available";
-        return;
-    }
-
-    clientSettings->PauseGameOnStartUp = !clientSettings->PauseGameOnStartUp;
-    KYBER_LOG(Info, "[Console] Toggled PauseGameOnStartUp to " << clientSettings->PauseGameOnStartUp);
-    cc << "Timer pause flag set to " << clientSettings->PauseGameOnStartUp;
+    Server_setCompleted();
 }
 
 void KickPlayerCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_playerManager == nullptr)
     {
         cc << "This is a server command, and you aren't running a server!";
         return;
     }
 
-    std::istringstream stream(cc.rawArguments);
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     uint64_t id = 0;
-    stream >> id;
+    if (!(stream >> id))
+    {
+        cc << "Usage: Kyber.KickPlayer <playerId> [reason]";
+        return;
+    }
+
     std::string reason;
     std::getline(stream, reason);
     while (!reason.empty() && reason.front() == ' ')
@@ -148,22 +121,34 @@ void KickPlayerCommand(ConsoleContext& cc)
         return;
     }
 
-    std::string playerName = player->m_name;
+    if (g_program->m_server->IsLocalHostPlayer(player))
+    {
+        cc << "Cannot kick the local host";
+        return;
+    }
+
+    std::string playerName = player->m_name != nullptr ? player->m_name : "Unknown";
     g_program->m_server->KickPlayer(player, reason.c_str());
     cc << "Kicked " << playerName << " (" << id << ")";
 }
 
 void BanPlayerCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_playerManager == nullptr)
     {
         cc << "This is a server command, and you aren't running a server!";
         return;
     }
 
-    std::istringstream stream(cc.rawArguments);
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     uint64_t id = 0;
-    stream >> id;
+    if (!(stream >> id))
+    {
+        cc << "Usage: Kyber.BanPlayer <playerId> [reason]";
+        return;
+    }
+
     std::string reason;
     std::getline(stream, reason);
     while (!reason.empty() && reason.front() == ' ')
@@ -182,25 +167,40 @@ void BanPlayerCommand(ConsoleContext& cc)
         return;
     }
 
-    // Offline there are no online accounts to ban by ID, so bans are kept
-    // by player name for the duration of the server session.
-    std::string playerName = player->m_name;
-    auto& bannedNames = g_program->m_server->m_bannedLanPlayerNames;
-    if (std::find(bannedNames.begin(), bannedNames.end(), playerName) == bannedNames.end())
+    if (g_program->m_server->IsLocalHostPlayer(player))
     {
-        bannedNames.push_back(playerName);
+        cc << "Cannot ban the local host";
+        return;
     }
 
+    // Offline there are no online accounts to ban by ID, so bans are kept
+    // by player name for the duration of the server session.
+    std::string playerName = player->m_name != nullptr ? player->m_name : "";
+    g_program->m_server->AddLanBan(playerName);
+
     g_program->m_server->KickPlayer(player, reason.c_str());
-    cc << "Banned " << playerName << " (" << id << ") for this server session";
+    cc << "Banned " << (playerName.empty() ? "Unknown" : playerName) << " (" << id << ") for this server session";
 }
 
 void LoadLevelCommand(ConsoleContext& cc)
 {
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_serverInstance == nullptr)
+    {
+        cc << "This is a server command, and you aren't running a server!";
+        return;
+    }
+
     auto stream = cc.stream();
     std::string level;
     std::string mode;
     stream >> level >> mode;
+
+    if (level.empty() || mode.empty())
+    {
+        cc << "Usage: Kyber.LoadLevel <level> <mode>";
+        return;
+    }
 
     g_program->m_server->LoadNextLevel(level.c_str(), mode.c_str());
 }
@@ -439,16 +439,21 @@ void CrashGameCommand(ConsoleContext& cc)
 
 void SetTeamCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_playerManager == nullptr)
     {
         cc << "This is a server command, and you aren't running a server!";
         return;
     }
 
-    auto stream = cc.stream();
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
     std::string playerName;
-    int team;
-    stream >> playerName >> team;
+    int team = 0;
+    if (!(stream >> playerName >> team))
+    {
+        cc << "Usage: Kyber.SetTeam <player> <team>";
+        return;
+    }
 
     ServerPlayer* player = g_program->m_server->m_playerManager->GetPlayer(playerName.c_str());
     if (player == nullptr)
@@ -463,19 +468,24 @@ void SetTeamCommand(ConsoleContext& cc)
 
 void SetTeamByIndexCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_playerManager == nullptr)
     {
         cc << "This is a server command, and you aren't running a server!";
         return;
     }
 
-    auto stream = cc.stream();
-    int index;
-    int team;
-    stream >> index >> team;
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
+    int index = -1;
+    int team = 0;
+    if (!(stream >> index >> team))
+    {
+        cc << "Usage: Kyber.SetTeamByIndex <playerIndex> <team>";
+        return;
+    }
 
     auto& players = g_program->m_server->m_playerManager->m_players;
-    if (players.size() <= index)
+    if (index < 0 || players.size() <= static_cast<size_t>(index))
     {
         cc << "Player index out of bounds";
         return;
@@ -489,21 +499,26 @@ void SetTeamByIndexCommand(ConsoleContext& cc)
     }
 
     player->SetTeam(team);
-    cc << "Set " << player->m_name << " to team " << team;
+    cc << "Set " << (player->m_name != nullptr ? player->m_name : "Unknown") << " to team " << team;
 }
 
 void SetTeamByIdCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_playerManager == nullptr)
     {
         cc << "This is a server command, and you aren't running a server!";
         return;
     }
 
-    auto stream = cc.stream();
-    uint64_t id;
-    int team;
-    stream >> id >> team;
+    std::istringstream stream(cc.rawArguments != nullptr ? cc.rawArguments : "");
+    uint64_t id = 0;
+    int team = 0;
+    if (!(stream >> id >> team))
+    {
+        cc << "Usage: Kyber.SetTeamById <playerId> <team>";
+        return;
+    }
 
     ServerPlayer* player = g_program->m_server->m_playerManager->GetPlayer(id);
     if (player == nullptr)
@@ -513,18 +528,25 @@ void SetTeamByIdCommand(ConsoleContext& cc)
     }
 
     player->SetTeam(team);
-    cc << "Set " << player->m_name << " to team " << team;
+    cc << "Set " << (player->m_name != nullptr ? player->m_name : "Unknown") << " to team " << team;
 }
 
 void FullTeamSwapCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning())
     {
         cc << "This is a server command, and you aren't running a server!";
         return;
     }
 
-    auto& playerList = g_program->m_server->GetServerGameContext()->GetPlayerManager()->m_players;
+    ServerGameContext* gameContext = g_program->m_server->GetServerGameContext();
+    if (gameContext == nullptr || gameContext->GetPlayerManager() == nullptr)
+    {
+        cc << "Server player manager is not available";
+        return;
+    }
+
+    auto& playerList = gameContext->GetPlayerManager()->m_players;
     for (ServerPlayer* player : playerList)
     {
         if (player == nullptr || player->IsAIPlayer())
@@ -539,9 +561,16 @@ void FullTeamSwapCommand(ConsoleContext& cc)
 
 void ShuffleTeamsCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning())
     {
         cc << "This is a server command, and you aren't running a server!";
+        return;
+    }
+
+    ServerGameContext* gameContext = g_program->m_server->GetServerGameContext();
+    if (gameContext == nullptr || gameContext->GetPlayerManager() == nullptr)
+    {
+        cc << "Server player manager is not available";
         return;
     }
     
@@ -549,7 +578,7 @@ void ShuffleTeamsCommand(ConsoleContext& cc)
     eastl::vector<ServerPlayer*> players;
     players.reserve(64);
 
-    auto& playerList = g_program->m_server->GetServerGameContext()->GetPlayerManager()->m_players;
+    auto& playerList = gameContext->GetPlayerManager()->m_players;
     for (ServerPlayer* player : playerList)
     {
         if (player == nullptr || player->IsAIPlayer())
@@ -771,13 +800,14 @@ void GiveBattlepointsCommand(ConsoleContext& cc)
 
 void BroadcastCommand(ConsoleContext& cc)
 {
-    if (!g_program->m_server->IsRunning())
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->IsRunning() ||
+        g_program->m_server->m_serverInstance == nullptr || !g_program->m_server->m_levelLoaded)
     {
-        cc << "This is a server command, and you aren't running a server!";
+        cc << "This is a server command, and no level is currently loaded!";
         return;
     }
 
-    g_program->m_server->BroadcastMessage(cc.rawArguments, "ADMIN", ChatChannel_Admin);
+    g_program->m_server->BroadcastMessage(cc.rawArguments != nullptr ? cc.rawArguments : "", "ADMIN", ChatChannel_Admin);
 }
 
 void HotReloadLuaCommand(ConsoleContext& cc)
@@ -886,8 +916,6 @@ Console::Console()
     MemoryUtils::Patch(HOOK_OFFSET(0x1401D0D5B), (void*)ptch, sizeof(ptch));
 
     RegisterConsoleCommand(&RestartCommand, "Restart");
-    RegisterConsoleCommand(&StartGameCommand, "startgame");
-    RegisterConsoleCommand(&ToggleTimerCommand, "ToggleTimer");
     RegisterConsoleCommand(&KickPlayerCommand, "KickPlayer");
     RegisterConsoleCommand(&BanPlayerCommand, "BanPlayer");
     RegisterConsoleCommand(&LoadLevelCommand, "LoadLevel", "<level> <mode>");

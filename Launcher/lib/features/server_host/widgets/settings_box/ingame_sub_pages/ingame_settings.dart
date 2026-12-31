@@ -16,9 +16,11 @@ class IngameSettings extends StatelessWidget {
         KyberTableItem.custom(
           title: 'Shuffle Teams',
           onClick: () {
-            final value =
-                !(hostingForm.currentState!.fields['shuffleTeams']!.value
-                    as bool);
+            final current =
+                hostingForm.currentState?.fields['shuffleTeams']?.value
+                    as bool? ??
+                false;
+            final value = !current;
             hostingForm.currentState?.fields['shuffleTeams']?.didChange(value);
             context.read<ModerationCubit>().sendCommand(
               '/Kyber.EnableShuffleTeams ${value ? '1' : '0'}',
@@ -158,9 +160,11 @@ class IngameSettings extends StatelessWidget {
         KyberTableItem.custom(
           title: 'Freeze Bots',
           onClick: () {
-            final value =
-                !(hostingForm.currentState!.fields['freezeBots']!.value
-                    as bool);
+            final current =
+                hostingForm.currentState?.fields['freezeBots']?.value
+                    as bool? ??
+                false;
+            final value = !current;
             hostingForm.currentState?.fields['freezeBots']?.didChange(value);
             context.read<ModerationCubit>().sendCommand(
               '/AutoPlayers.UpdateAI ${value ? '0' : '1'}',
@@ -183,9 +187,11 @@ class IngameSettings extends StatelessWidget {
         KyberTableItem.custom(
           title: 'Bots Ignore Players',
           onClick: () {
-            final value =
-                !(hostingForm.currentState!.fields['botsIgnorePlayers']!.value
-                    as bool);
+            final current =
+                hostingForm.currentState?.fields['botsIgnorePlayers']?.value
+                    as bool? ??
+                false;
+            final value = !current;
             hostingForm.currentState?.fields['botsIgnorePlayers']?.didChange(
               value,
             );

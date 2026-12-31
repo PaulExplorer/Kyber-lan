@@ -11,11 +11,25 @@
 #include <Misc/SquadManager/ClientSquadManager.h>
 #include <Misc/PlayerGameplayManager.h>
 
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
 #define OFFSET_GET_CLIENT_INSTANCE 0x14659DE50
 
 namespace Kyber
 {
 __int64 ClientStateChangeHk(__int64 a1, ClientState currentClientState, ClientState lastClientState);
+
+struct PendingJoinInfo
+{
+    std::string id;
+    std::string ip;
+    uint16_t port = 0;
+    bool spectate = false;
+    bool proxied = false;
+};
 
 class Client : public EventListener
 {
@@ -29,6 +43,7 @@ public:
     void HandleClientServerJoin(NetworkCreatePlayerMessage* message);
     void RegisterClientUpdatePassListener(ClientUpdatePassListener* listener);
     void AttemptJoinVoip();
+    void OnClientStartup();
 
     // If proxied is true, IP is assumed to be a proxy ID
     void JoinServer(const std::string& id, std::string ip, uint16_t port, bool spectate, bool proxied = false, bool changeState = true);
@@ -43,6 +58,7 @@ public:
     void OnEvent(const Event& event) override;
 
     std::string m_joinToken;
+    std::optional<PendingJoinInfo> m_pendingJoin;
 
     ClientState m_clientState;
 

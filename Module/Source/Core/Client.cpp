@@ -11,6 +11,7 @@
 #include <SDK/Funcs.h>
 
 #include <optional>
+#include <utility>
 
 namespace Kyber
 {
@@ -36,6 +37,11 @@ Client::~Client()
 
 void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 {
+    if (message == nullptr || g_program == nullptr || g_program->m_server == nullptr)
+    {
+        return;
+    }
+
     if (!m_joining && !m_connected && !g_program->m_server->m_runningHosted)
     {
         return;
@@ -47,20 +53,29 @@ void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 
         if (message->playerName != nullptr)
         {
-            if (!m_joining && g_program->m_server->m_runningHosted)
+            std::string currentName(message->playerName);
+            static const std::string hostPrefix = "KyberHost:";
+            static const std::string authPrefix = "KyberAuthentication:";
+            const bool alreadyPrefixed =
+                currentName.rfind(hostPrefix, 0) == 0 || currentName.rfind(authPrefix, 0) == 0;
+
+            if (!alreadyPrefixed)
             {
-                // Local host joining its own server: mark the connection so
-                // the server does not treat the host as a remote player
-                // (e.g. for LAN server password enforcement).
-                std::string markedName = "KyberHost:" + std::string(message->playerName);
-                message->playerName = StringUtils::CopyWithArena(markedName);
-            }
-            else if (!m_joinToken.empty())
-            {
-                // LAN server password is presented through the join token:
-                // "KyberAuthentication:<password>\n<playerName>".
-                std::string encodedName = "KyberAuthentication:" + m_joinToken + "\n" + std::string(message->playerName);
-                message->playerName = StringUtils::CopyWithArena(encodedName);
+                if (!m_joining && g_program->m_server->m_runningHosted)
+                {
+                    // Local host joining its own server: mark the connection so
+                    // the server does not treat the host as a remote player
+                    // (e.g. for LAN server password enforcement).
+                    std::string markedName = hostPrefix + currentName;
+                    message->playerName = StringUtils::CopyWithArena(markedName);
+                }
+                else if (!m_joinToken.empty())
+                {
+                    // LAN server password is presented through the join token:
+                    // "KyberAuthentication:<password>\n<playerName>".
+                    std::string encodedName = authPrefix + m_joinToken + "\n" + currentName;
+                    message->playerName = StringUtils::CopyWithArena(encodedName);
+                }
             }
         }
 
@@ -79,6 +94,11 @@ void Client::HandleClientServerJoin(NetworkCreatePlayerMessage* message)
 
 void Client::AttemptJoinVoip()
 {
+    if (g_program == nullptr || g_program->m_server == nullptr || !g_program->m_server->m_onlineMode)
+    {
+        return;
+    }
+
     if (m_voipManager == nullptr || !m_voipManager->IsLoggedIn() ||
         g_program->m_server->m_socketSpawnInfo.serverName.empty() || m_voipManager->IsConnected())
     {
@@ -228,6 +248,7 @@ __int64 ClientStateChangeHk(__int64 inst, ClientState currentClientState, Client
             Settings<ClientSettings>("Client")->ServerIp = const_cast<char*>(StringUtils::CopyWithArena(""));
         }
 
+        g_program->m_client->OnClientStartup();
         server->OnClientStartup();
 
         firstStartup = false;
@@ -415,12 +436,30 @@ __int64 ClientAuthHk(__int64 a1, OnlineId* a2, unsigned int a3)
     return result;
 }
 
+void Client::OnClientStartup()
+{
+    if (!m_pendingJoin.has_value())
+    {
+        return;
+    }
+
+    PendingJoinInfo info = std::move(*m_pendingJoin);
+    m_pendingJoin.reset();
+    JoinServer(info.id, info.ip, info.port, info.spectate, info.proxied, false);
+}
+
 void Client::OnEvent(const Event& event)
 {
     if (event.is<MainLoopInitJoinServerEvent>())
     {
         const auto& e = event.as<MainLoopInitJoinServerEvent>();
-        JoinServer(e.id, e.ip, e.port, e.spectate, e.proxied, false);
+        PendingJoinInfo pending;
+        pending.id = e.id;
+        pending.ip = e.ip;
+        pending.port = e.port;
+        pending.spectate = e.spectate;
+        pending.proxied = e.proxied;
+        m_pendingJoin = std::move(pending);
     }
 }
 

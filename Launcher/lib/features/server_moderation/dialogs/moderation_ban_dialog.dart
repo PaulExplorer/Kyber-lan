@@ -32,6 +32,8 @@ class _ModerationBanDialogState extends State<ModerationBanDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final lanMode = context.read<ModerationCubit>().state.lanMode;
+
     return KyberContentDialog(
       title: Text('Ban Player'.toUpperCase()),
       constraints: const BoxConstraints(
@@ -39,6 +41,7 @@ class _ModerationBanDialogState extends State<ModerationBanDialog> {
         maxHeight: 600,
       ),
       content: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Text(widget.player.name),
           const SizedBox(height: 20),
@@ -52,26 +55,33 @@ class _ModerationBanDialogState extends State<ModerationBanDialog> {
             ),
           ),
           const SizedBox(height: 20),
-          const Text('BAN DURATION'),
-          const SizedBox(height: 5),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              KyberSegmentedControl<Duration>(
-                selectedIndex: selectedDurationIndex,
-                items: _durations.entries
-                    .map(
-                      (e) => KyberSegmentedControlItem(
-                        title: e.key,
-                        value: e.value,
-                      ),
-                    )
-                    .toList(),
-                onSelected: (index) =>
-                    setState(() => selectedDurationIndex = index),
-              ),
-            ],
-          ),
+          if (lanMode)
+            const Text(
+              'LAN bans apply by player name for the duration of the current server session.',
+              style: TextStyle(color: kInactiveColor),
+            )
+          else ...[
+            const Text('BAN DURATION'),
+            const SizedBox(height: 5),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                KyberSegmentedControl<Duration>(
+                  selectedIndex: selectedDurationIndex,
+                  items: _durations.entries
+                      .map(
+                        (e) => KyberSegmentedControlItem(
+                          title: e.key,
+                          value: e.value,
+                        ),
+                      )
+                      .toList(),
+                  onSelected: (index) =>
+                      setState(() => selectedDurationIndex = index),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
       actions: [
@@ -81,28 +91,35 @@ class _ModerationBanDialogState extends State<ModerationBanDialog> {
             color: kWhiteColor,
           ),
           onPressed: () async {
-            await context.read<ModerationCubit>().banPlayer(
+            final cubit = context.read<ModerationCubit>();
+            await cubit.banPlayer(
               id: widget.player.id,
               duration: _durations.values.elementAt(selectedDurationIndex),
               reason: reason ?? '',
             );
-            context.read<ModerationCubit>().loadPunishments();
+            if (!lanMode) {
+              await cubit.loadPunishments();
+            }
+            if (!context.mounted) {
+              return;
+            }
             Navigator.of(context).pop();
             NotificationService.info(message: 'Player banned');
           },
           text: 'Ban Player',
         ),
-        NormalButton(
-          onPressed: () => setState(() => report = !report),
-          iconData: report ? mt.Icons.check_circle : mt.Icons.circle_outlined,
-          label: const Row(
-            children: [
-              Icon(mt.Icons.remove_red_eye_outlined),
-              SizedBox(width: 6),
-              Text('REPORT'),
-            ],
+        if (!lanMode)
+          NormalButton(
+            onPressed: () => setState(() => report = !report),
+            iconData: report ? mt.Icons.check_circle : mt.Icons.circle_outlined,
+            label: const Row(
+              children: [
+                Icon(mt.Icons.remove_red_eye_outlined),
+                SizedBox(width: 6),
+                Text('REPORT'),
+              ],
+            ),
           ),
-        ),
         KyberButton(
           onPressed: () => Navigator.of(context).pop(),
           text: 'Cancel',

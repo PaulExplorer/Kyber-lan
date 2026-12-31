@@ -19,18 +19,25 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 class ModerationCubit extends Cubit<ModerationServerState> {
   ModerationCubit() : super(const ModerationServerState()) {
     botChangeStream = ReplaySubject<(int, int)>();
-    botChangeStream!
+    _botChangeSubscription = botChangeStream!
         .debounceTime(const Duration(milliseconds: 300))
         .listen(
-          (event) => sendCommand(
-            '/AutoPlayers.ForceFillGameplayBotsTeam${event.$1} ${event.$2}',
-          ),
+          (event) {
+            if (!isClosed) {
+              sendCommand(
+                '/AutoPlayers.ForceFillGameplayBotsTeam${event.$1} ${event.$2}',
+              );
+            }
+          },
         );
   }
 
   final _logger = Logger('moderation_cubit');
   Timer? _keepAliveTimer;
   Timer? _pollTimer;
+  StreamSubscription<(int, int)>? _botChangeSubscription;
+  bool _isRefreshingLocalInfo = false;
+  DateTime? _lastLevelChangeAt;
 
   ReplaySubject<(int, int)>? botChangeStream;
 
@@ -39,7 +46,9 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   int _loadId = 0;
 
   @override
-  Future<void> close() {
+  Future<void> close() async {
+    await _botChangeSubscription?.cancel();
+    await botChangeStream?.close();
     unloadServer();
     return super.close();
   }
@@ -185,6 +194,7 @@ class ModerationCubit extends Cubit<ModerationServerState> {
       final client = sl.get<MaximaGameInstance>().clientService;
       await client.commonClient.runCommand(
         RunCommandRequest(command: command),
+        options: CallOptions(timeout: const Duration(seconds: 5)),
       );
     } catch (e, s) {
       _logger.severe('Failed to run local command: $command', e, s);
@@ -192,23 +202,49 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   void sendCommand(String input) {
+    if (isClosed) {
+      return;
+    }
+
     var command = switch (input) {
       final command when command.startsWith('/') => command.substring(1),
       _ => 'Kyber.Broadcast $input',
     };
 
     if (state.lanMode) {
+      if (!sl.isRegistered<MaximaGameInstance>()) {
+        NotificationService.warning(
+          message: 'No LAN server is currently running.',
+        );
+        return;
+      }
+
       // The module registers commands with mixed-case names.
       final lowerCommand = command.toLowerCase();
+      var isLevelChange = false;
       if (lowerCommand == 'kyber.restart') {
         command = 'Kyber.Restart';
+        isLevelChange = true;
       } else if (lowerCommand.startsWith('kyber.loadlevel ')) {
         command =
             'Kyber.LoadLevel${command.substring('kyber.loadlevel'.length)}';
+        isLevelChange = true;
       } else if (lowerCommand == 'kyber.startgame') {
         command = 'Kyber.startgame';
       } else if (lowerCommand == 'kyber.toggletimer') {
         command = 'Kyber.ToggleTimer';
+      }
+
+      if (isLevelChange) {
+        final now = DateTime.now();
+        if (_lastLevelChangeAt != null &&
+            now.difference(_lastLevelChangeAt!) < const Duration(seconds: 3)) {
+          NotificationService.warning(
+            message: 'Please wait a moment before changing the map again.',
+          );
+          return;
+        }
+        _lastLevelChangeAt = now;
       }
 
       _logger.info('Sending local command: $command');
@@ -232,7 +268,7 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   void setLanMode(bool lanMode) {
-    if (state.lanMode == lanMode) {
+    if (isClosed || state.lanMode == lanMode) {
       return;
     }
 
@@ -247,13 +283,19 @@ class ModerationCubit extends Cubit<ModerationServerState> {
   }
 
   Future<void> _refreshLocalInfo(int loadId) async {
-    if (!sl.isRegistered<MaximaGameInstance>()) {
+    if (_isRefreshingLocalInfo ||
+        isClosed ||
+        !sl.isRegistered<MaximaGameInstance>()) {
       return;
     }
 
+    _isRefreshingLocalInfo = true;
     try {
       final client = sl.get<MaximaGameInstance>().clientService;
-      final data = await client.commonClient.getInfo(Empty());
+      final data = await client.commonClient.getInfo(
+        Empty(),
+        options: CallOptions(timeout: const Duration(seconds: 3)),
+      );
       if (loadId != _loadId || isClosed || !state.lanMode) {
         return;
       }
@@ -268,10 +310,16 @@ class ModerationCubit extends Cubit<ModerationServerState> {
       }
     } catch (e) {
       _logger.fine('Failed to poll local server info', e);
+    } finally {
+      _isRefreshingLocalInfo = false;
     }
   }
 
   Future<void> selectLocalServer() async {
+    if (isClosed) {
+      return;
+    }
+
     final loadId = ++_loadId;
     unawaited(_channel?.sink.close());
     _channel = null;
@@ -306,11 +354,11 @@ class ModerationCubit extends Cubit<ModerationServerState> {
     _pollTimer?.cancel();
     _pollTimer = null;
 
-    emit(ModerationServerState(lanMode: lanMode));
-
     if (isClosed) {
       return;
     }
+
+    emit(ModerationServerState(lanMode: lanMode));
   }
 
   Future<void> loadServer(Server server) async {

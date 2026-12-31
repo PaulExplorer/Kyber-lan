@@ -24,48 +24,39 @@ ServerUnaryReactor* CommonInterfaceService::GetInfo(
 {
     ServerUnaryReactor* reactor = context->DefaultReactor();
 
-    if (g_program->m_server->IsRunning() && g_program->m_server->m_serverInstance != nullptr)
+    if (g_program == nullptr)
     {
-        kyber_interface::ServerState* server = response->mutable_server();
-        server->set_id(g_program->m_server->m_serverId);
-
-        server->mutable_levelsetup()->set_map(g_program->m_server->m_currentLevel);
-        server->mutable_levelsetup()->set_mode(g_program->m_server->m_currentMode);
-
-        {
-            const auto entries = g_program->m_server->m_mapRotation.GetList();
-            if (!entries.empty())
-            {
-                const uint16_t index = g_program->m_server->m_mapRotation.GetIndex();
-                // GetIndex() has already advanced past the entry currently
-                // being played (and equals the rotation size after the last
-                // entry), so step back one entry and normalize.
-                const uint16_t currentIndex =
-                    index == 0 ? 0 : static_cast<uint16_t>((index - 1) % entries.size());
-                server->set_maprotationindex(currentIndex);
-            }
-        }
-
-        for (ServerPlayer* player : g_program->m_server->m_playerManager->m_players)
-        {
-            if (player->IsAIPlayer())
-            {
-                continue;
-            }
-
-            kyber_common::ServerPlayer* protoPlayer = server->add_playerlist();
-            protoPlayer->set_id(std::to_string(player->m_onlineId.m_nativeData));
-            protoPlayer->set_name(player->m_name);
-            protoPlayer->set_teamid(player->m_teamId);
-        }
-    }
-    else if (g_program->m_client->m_connected)
-    {
-        response->mutable_client()->set_serverid(g_program->m_server->m_socketSpawnInfo.serverName);
+        reactor->Finish(Status::OK);
+        return reactor;
     }
 
-    bool vivoxInitialized =
-        g_program->m_client->m_voipManager != nullptr && !g_program->m_client->m_voipManager->GetRenderDevices().empty();
+    if (g_program->m_server != nullptr)
+    {
+        const ServerInfoSnapshot snapshot = g_program->m_server->GetInfoSnapshot();
+        if (snapshot.running)
+        {
+            kyber_interface::ServerState* server = response->mutable_server();
+            server->set_id(snapshot.id);
+            server->mutable_levelsetup()->set_map(snapshot.level);
+            server->mutable_levelsetup()->set_mode(snapshot.mode);
+            server->set_maprotationindex(snapshot.mapRotationIndex);
+
+            for (const ServerPlayerSnapshot& player : snapshot.players)
+            {
+                kyber_common::ServerPlayer* protoPlayer = server->add_playerlist();
+                protoPlayer->set_id(std::to_string(player.id));
+                protoPlayer->set_name(player.name);
+                protoPlayer->set_teamid(player.teamId);
+            }
+        }
+        else if (g_program->m_client != nullptr && g_program->m_client->m_connected)
+        {
+            response->mutable_client()->set_serverid(g_program->m_server->m_socketSpawnInfo.serverName);
+        }
+    }
+
+    bool vivoxInitialized = g_program->m_client != nullptr && g_program->m_client->m_voipManager != nullptr &&
+                            !g_program->m_client->m_voipManager->GetRenderDevices().empty();
     response->set_vivoxinitialized(vivoxInitialized);
 
     reactor->Finish(Status::OK);
@@ -77,8 +68,15 @@ ServerUnaryReactor* CommonInterfaceService::RunCommand(
 {
     ServerUnaryReactor* reactor = context->DefaultReactor();
 
+    if (g_program == nullptr || g_program->m_console == nullptr)
+    {
+        KYBER_LOG(Warning, "[Console] Ignoring RunCommand before console is initialized: " << request->command());
+        reactor->Finish(Status(StatusCode::UNAVAILABLE, "Console is not initialized yet"));
+        return reactor;
+    }
+
     auto delegate = fastdelegate::FastDelegate<void(const char*)>([](const char* result) {
-        if (strlen(result) == 0)
+        if (result == nullptr || strlen(result) == 0)
         {
             return;
         }

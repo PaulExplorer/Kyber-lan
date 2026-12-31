@@ -18,11 +18,24 @@ using namespace kyber_interface;
 ServerUnaryReactor* ClientInterfaceService::JoinServer( 
     CallbackServerContext* context, const JoinServerRequest* request, kyber_common::Empty* response)
 {
+    ServerUnaryReactor* reactor = context->DefaultReactor();
+    if (g_program == nullptr || g_program->m_client == nullptr)
+    {
+        reactor->Finish(Status(grpc::StatusCode::UNAVAILABLE, "Client is not initialized"));
+        return reactor;
+    }
+
+    if (g_program->m_server != nullptr)
+    {
+        const bool isLanJoin = request->type() == kyber_interface::JoinServerType::DIRECT && request->id().empty();
+        g_program->m_server->m_lanMode = isLanJoin;
+        g_program->m_server->m_onlineMode = !isLanJoin;
+    }
+
     g_program->m_client->m_joinToken = request->jointoken();
     g_program->m_client->JoinServer(request->id(), request->ip(), request->port(), request->spectate(),
         request->type() == kyber_interface::JoinServerType::PROXIED, true);
 
-    ServerUnaryReactor* reactor = context->DefaultReactor();
     reactor->Finish(Status::OK);
     return reactor;
 }

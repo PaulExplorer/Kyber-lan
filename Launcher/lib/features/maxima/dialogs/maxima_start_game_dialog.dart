@@ -15,6 +15,7 @@ import 'package:kyber_launcher/features/maxima/dialogs/maxima_game_not_found_dia
 import 'package:kyber_launcher/features/maxima/dialogs/maxima_game_update_dialog.dart';
 import 'package:kyber_launcher/features/maxima/helper/maxima_helper.dart';
 import 'package:kyber_launcher/features/mods/helper/preloaded_mods_helper.dart';
+import 'package:kyber_launcher/features/mods/services/mod_service.dart';
 import 'package:kyber_launcher/gen/fonts.gen.dart';
 import 'package:kyber_launcher/gen/rust/api/maxima.dart';
 import 'package:kyber_launcher/shared/ui/buttons/button.dart';
@@ -71,9 +72,13 @@ class _MaximaStartGameDialogState extends State<MaximaStartGameDialog> {
       }
 
       final versionService = ModuleVersionService();
-      // LAN mode must use the locally installed module (the official online
-      // module does not support offline play), so never auto-update here.
-      final available = widget.lanMode
+      // Never auto-overwrite a locally installed Kyber.dll (this fork's LAN
+      // build would be replaced by the official online-only module). Only
+      // download if required module files are missing and we're not in LAN mode.
+      final localModulePresent = VersionModule.module.requiredFiles.every(
+        (path) => File(path).existsSync(),
+      );
+      final available = widget.lanMode || localModulePresent
           ? false
           : await versionService.updateAvailable(module: .module);
       if (available) {
@@ -138,22 +143,35 @@ class _MaximaStartGameDialogState extends State<MaximaStartGameDialog> {
       }
 
       final req = widget.initializeRequest ?? .new();
-      if (!widget.lanMode && Preferences.general.enabledPreloadMods) {
+      if (Preferences.general.enabledPreloadMods) {
         setState(() => preloadingMods = true);
-        final preloadedMods = await PreloadedModsHelper.preloadMods();
+        final List<String> preloadedMods;
+        try {
+          preloadedMods = await PreloadedModsHelper.preloadMods(
+            allowOfflineFallback: widget.lanMode,
+          );
+        } finally {
+          if (mounted) {
+            setState(() => preloadingMods = false);
+          }
+        }
         if (!mounted) {
           return;
         }
 
-        req.modData = .new(
-          mods: req.modData.mods,
-          explodedMods: req.modData.explodedMods,
-          basePath: req.modData.basePath,
-          modPaths: [
-            ...req.modData.modPaths,
-            ...preloadedMods,
-          ],
-        );
+        if (preloadedMods.isNotEmpty) {
+          req.modData = .new(
+            mods: req.modData.mods,
+            explodedMods: req.modData.explodedMods,
+            basePath: req.modData.basePath.isEmpty
+                ? ModService.getBasePath()
+                : req.modData.basePath,
+            modPaths: [
+              ...req.modData.modPaths,
+              ...preloadedMods,
+            ],
+          );
+        }
       }
 
       await checkService();

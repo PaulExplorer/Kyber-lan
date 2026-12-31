@@ -22,7 +22,7 @@ import 'package:kyber_launcher/injection_container.dart';
 import 'package:kyber_launcher/shared/ui/ui.dart';
 import 'package:logging/logging.dart';
 
-class SettingsBoxHeader extends StatelessWidget {
+class SettingsBoxHeader extends StatefulWidget {
   const SettingsBoxHeader({
     required this.onPageChanged,
     required this.selectedPage,
@@ -31,6 +31,13 @@ class SettingsBoxHeader extends StatelessWidget {
 
   final void Function(int page) onPageChanged;
   final int selectedPage;
+
+  @override
+  State<SettingsBoxHeader> createState() => _SettingsBoxHeaderState();
+}
+
+class _SettingsBoxHeaderState extends State<SettingsBoxHeader> {
+  bool _isSubmitting = false;
 
   Future<void> uploadHashes(BuildContext context) async {
     final currentCollection = context
@@ -215,222 +222,257 @@ class SettingsBoxHeader extends StatelessWidget {
                   return Row(
                     children: [
                       KyberButton(
-                        text: state.selected
+                        text: _isSubmitting
+                            ? 'STARTING...'
+                            : state.selected
                             ? (state.lanMode
                                   ? 'RELAUNCH SERVER'
                                   : 'UPDATE SERVER')
                             : 'START SERVER',
-                        onPressed: () async {
-                          final form = hostingForm.currentState!;
-                          if (!form.saveAndValidate()) {
-                            final firstKey = form.errors.entries.first;
-                            NotificationService.showNotification(
-                              title: firstKey.key,
-                              message: firstKey.value,
-                              severity: InfoBarSeverity.error,
-                            );
-                            return;
-                          }
+                        onPressed: _isSubmitting
+                            ? null
+                            : () async {
+                                final form = hostingForm.currentState;
+                                if (form == null) {
+                                  return;
+                                }
+                                if (!form.saveAndValidate()) {
+                                  final firstKey = form.errors.entries.first;
+                                  NotificationService.showNotification(
+                                    title: firstKey.key,
+                                    message: firstKey.value,
+                                    severity: InfoBarSeverity.error,
+                                  );
+                                  return;
+                                }
 
-                          final moderationState = context
-                              .read<ModerationCubit>()
-                              .state;
-                          final lanMode = moderationState.lanMode;
+                                setState(() => _isSubmitting = true);
+                                try {
+                                  final moderationState = context
+                                      .read<ModerationCubit>()
+                                      .state;
+                                  final lanMode = moderationState.lanMode;
 
-                          if (state.selected && !lanMode) {
-                            await sl
-                                .get<KyberGRPCService>()
-                                .serverBrowserClient
-                                .updateServer(
-                                  UpdateServerRequest(
-                                    id: state.id,
+                                  if (state.selected && !lanMode) {
+                                    await sl
+                                        .get<KyberGRPCService>()
+                                        .serverBrowserClient
+                                        .updateServer(
+                                          UpdateServerRequest(
+                                            id: state.id,
+                                            name:
+                                                form.value['serverName']
+                                                    as String,
+                                            description:
+                                                form.value['description']
+                                                    as String?,
+                                            password:
+                                                form.value['password']
+                                                    as String?,
+                                          ),
+                                        );
+                                    NotificationService.showNotification(
+                                      message: 'Server updated',
+                                    );
+                                    return;
+                                  }
+
+                                  if (!lanMode) {
+                                    await uploadHashes(context);
+                                    if (!context.mounted) {
+                                      return;
+                                    }
+                                  }
+
+                                  final mapRotation = context
+                                      .read<MapRotationCubit>()
+                                      .state
+                                      .maps
+                                      .map(
+                                        (e) {
+                                          return LevelSetup(
+                                            map: e.map,
+                                            mode: e.mode,
+                                            mapName: sl
+                                                .get<LevelDeclarationService>()
+                                                .getMapByMode(
+                                                  map: e.map,
+                                                  mode: e.mode,
+                                                  collection: context
+                                                      .read<
+                                                        HostCollectionCubit
+                                                      >()
+                                                      .state
+                                                      .selectedModCollection,
+                                                )
+                                                ?.name,
+                                            modeName: sl
+                                                .get<LevelDeclarationService>()
+                                                .getModeName(
+                                                  mode: e.mode,
+                                                  collection: context
+                                                      .read<
+                                                        HostCollectionCubit
+                                                      >()
+                                                      .state
+                                                      .selectedModCollection,
+                                                ),
+                                          );
+                                        },
+                                      )
+                                      .toList();
+                                  final collection = context
+                                      .read<HostCollectionCubit>()
+                                      .state
+                                      .selectedModCollection;
+
+                                  if (mapRotation.isEmpty) {
+                                    NotificationService.error(
+                                      message:
+                                          'You need to add at least one map to the map rotation',
+                                    );
+                                    return;
+                                  }
+
+                                  if (!lanMode) {
+                                    final sessionState = context
+                                        .read<SessionCubit>()
+                                        .state;
+                                    final isInParty = sessionState is InParty;
+                                    if (isInParty && !sessionState.isLeader()) {
+                                      NotificationService.warning(
+                                        message:
+                                            'Only the party leader can join a server!',
+                                      );
+                                      return;
+                                    }
+                                  }
+
+                                  final startRequest = StartServerRequest(
                                     name: form.value['serverName'] as String,
                                     description:
                                         form.value['description'] as String?,
                                     password: form.value['password'] as String?,
-                                  ),
-                                );
-                            NotificationService.showNotification(
-                              message: 'Server updated',
-                            );
-                            return;
-                          }
-
-                          if (!lanMode) {
-                            await uploadHashes(context);
-                          }
-
-                          final mapRotation = context
-                              .read<MapRotationCubit>()
-                              .state
-                              .maps
-                              .map(
-                                (e) {
-                                  return LevelSetup(
-                                    map: e.map,
-                                    mode: e.mode,
-                                    mapName: sl
-                                        .get<LevelDeclarationService>()
-                                        .getMapByMode(
-                                          map: e.map,
-                                          mode: e.mode,
-                                          collection: context
-                                              .read<HostCollectionCubit>()
-                                              .state
-                                              .selectedModCollection,
-                                        )
-                                        ?.name,
-                                    modeName: sl
-                                        .get<LevelDeclarationService>()
-                                        .getModeName(
-                                          mode: e.mode,
-                                          collection: context
-                                              .read<HostCollectionCubit>()
-                                              .state
-                                              .selectedModCollection,
-                                        ),
+                                    maxPlayers: form.value['maxPlayers'] as int?,
+                                    mapRotation: mapRotation,
                                   );
-                                },
-                              )
-                              .toList();
-                          final collection = context
-                              .read<HostCollectionCubit>()
-                              .state
-                              .selectedModCollection;
 
-                          if (mapRotation.isEmpty) {
-                            NotificationService.error(
-                              message:
-                                  'You need to add at least one map to the map rotation',
-                            );
-                            return;
-                          }
+                                  final initialCommands = <String>[];
 
-                          try {
-                            if (!lanMode) {
-                              final sessionState = context
-                                  .read<SessionCubit>()
-                                  .state;
-                              final isInParty = sessionState is InParty;
-                              if (isInParty && !sessionState.isLeader()) {
-                                NotificationService.warning(
-                                  message:
-                                      'Only the party leader can join a server!',
-                                );
-                                return;
-                              }
-                            }
+                                  if (form.value['friendlyFire'] as bool? ??
+                                      false) {
+                                    initialCommands.add(
+                                      'SyncedGame.EnableFriendlyFire 1',
+                                    );
+                                  }
 
-                            final startRequest = StartServerRequest(
-                              name: form.value['serverName'] as String,
-                              description: form.value['description'] as String?,
-                              password: form.value['password'] as String?,
-                              maxPlayers: form.value['maxPlayers'] as int?,
-                              mapRotation: mapRotation,
-                            );
+                                  final healthRegen =
+                                      form.value['healthRegeneration']
+                                          as bool? ??
+                                      !(form.value['disableRegeneration']
+                                              as bool? ??
+                                          false);
+                                  if (!healthRegen) {
+                                    initialCommands.add(
+                                      'SyncedGame.DisableRegenerateHealth 1',
+                                    );
+                                  }
 
-                            final initialCommands = <String>[];
+                                  if (lanMode) {
+                                    await MaximaHelper.requestGameLaunch(
+                                      context,
+                                      initializeRequest: InitializeRequest(
+                                        startServer: startRequest,
+                                        startupCommands: initialCommands,
+                                      ),
+                                      modCollection: collection,
+                                      showCollectionSelector: false,
+                                      lanMode: true,
+                                    );
+                                    return;
+                                  }
 
-                            if (form.value['friendlyFire'] as bool? ?? false) {
-                              initialCommands.add(
-                                'SyncedGame.EnableFriendlyFire 1',
-                              );
-                            }
+                                  await sl
+                                      .get<KyberGRPCService>()
+                                      .serverBrowserClient
+                                      .validateServer(
+                                        RegisterServerRequest(
+                                          name: startRequest.name,
+                                          description: startRequest.description,
+                                          password: startRequest.password,
+                                          maxPlayerCount:
+                                              startRequest.maxPlayers,
+                                          explodedMods: [],
+                                          mods: [],
+                                          levelSetup: LevelSetup(
+                                            map: '',
+                                            mode: '',
+                                          ),
+                                          statsSource: .KYBER,
+                                        ),
+                                      );
 
-                            final healthRegen =
-                                form.value['healthRegeneration'] as bool? ??
-                                !(form.value['disableRegeneration'] as bool? ??
-                                    false);
-                            if (!healthRegen) {
-                              initialCommands.add(
-                                'SyncedGame.DisableRegenerateHealth 1',
-                              );
-                            }
+                                  if (sl.isRegistered<MaximaGameInstance>()) {
+                                    if (initialCommands.isNotEmpty) {
+                                      NotificationService.showNotification(
+                                        message:
+                                            'Friendly Fire and Health Regeneration can only be set when no game is running',
+                                        severity: InfoBarSeverity.error,
+                                      );
+                                    }
 
-                            if (lanMode) {
-                              await MaximaHelper.requestGameLaunch(
-                                context,
-                                initializeRequest: InitializeRequest(
-                                  startServer: startRequest,
-                                  startupCommands: initialCommands,
-                                ),
-                                modCollection: collection,
-                                showCollectionSelector: false,
-                                lanMode: true,
-                              );
-                              return;
-                            }
+                                    final client = sl
+                                        .get<MaximaGameInstance>()
+                                        .clientService;
+                                    final info = await client.commonClient
+                                        .getInfo(Empty());
+                                    if (info.hasClient() || info.hasServer()) {
+                                      Logger.root.info(
+                                        'Client or server is already running',
+                                      );
+                                      return;
+                                    }
 
-                            await sl
-                                .get<KyberGRPCService>()
-                                .serverBrowserClient
-                                .validateServer(
-                                  RegisterServerRequest(
-                                    name: startRequest.name,
-                                    description: startRequest.description,
-                                    password: startRequest.password,
-                                    maxPlayerCount: startRequest.maxPlayers,
-                                    explodedMods: [],
-                                    mods: [],
-                                    levelSetup: LevelSetup(map: '', mode: ''),
-                                    statsSource: .KYBER,
-                                  ),
-                                );
-
-                            if (sl.isRegistered<MaximaGameInstance>()) {
-                              if (initialCommands.isNotEmpty) {
-                                NotificationService.showNotification(
-                                  message:
-                                      'Friendly Fire and Health Regeneration can only be set when no game is running',
-                                  severity: InfoBarSeverity.error,
-                                );
-                              }
-
-                              final client = sl
-                                  .get<MaximaGameInstance>()
-                                  .clientService;
-                              final state = await client.commonClient.getInfo(
-                                Empty(),
-                              );
-                              if (state.hasClient() || state.hasServer()) {
-                                Logger.root.info(
-                                  'Client or server is already running',
-                                );
-                                return;
-                              }
-
-                              await client.serverClient.startServer(
-                                startRequest,
-                              );
-                            } else {
-                              await MaximaHelper.requestGameLaunch(
-                                context,
-                                initializeRequest: InitializeRequest(
-                                  startServer: startRequest,
-                                  startupCommands: initialCommands,
-                                ),
-                                modCollection: collection,
-                              );
-                            }
-                          } on GrpcError catch (e) {
-                            Logger.root.severe(
-                              'Failed to start server: ${e.message}',
-                            );
-                            NotificationService.error(
-                              message: 'Failed to start server: ${e.message}',
-                            );
-                          } catch (e, stack) {
-                            Logger.root.severe(
-                              'Unexpected error while starting server',
-                              e,
-                              stack,
-                            );
-                            NotificationService.error(
-                              message:
-                                  'An unexpected error occurred while starting the server',
-                            );
-                          }
-                        },
+                                    await client.serverClient.startServer(
+                                      startRequest,
+                                    );
+                                  } else {
+                                    if (!context.mounted) {
+                                      return;
+                                    }
+                                    await MaximaHelper.requestGameLaunch(
+                                      context,
+                                      initializeRequest: InitializeRequest(
+                                        startServer: startRequest,
+                                        startupCommands: initialCommands,
+                                      ),
+                                      modCollection: collection,
+                                    );
+                                  }
+                                } on GrpcError catch (e) {
+                                  Logger.root.severe(
+                                    'Failed to start server: ${e.message}',
+                                  );
+                                  NotificationService.error(
+                                    message:
+                                        'Failed to start server: ${e.message}',
+                                  );
+                                } catch (e, stack) {
+                                  Logger.root.severe(
+                                    'Unexpected error while starting server',
+                                    e,
+                                    stack,
+                                  );
+                                  NotificationService.error(
+                                    message:
+                                        'An unexpected error occurred while starting the server',
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _isSubmitting = false);
+                                  }
+                                }
+                              },
                       ),
                     ],
                   );
@@ -444,8 +486,8 @@ class SettingsBoxHeader extends StatelessWidget {
                     Text('Settings'.toUpperCase()),
                     Text('Info'.toUpperCase()),
                   ],
-                  onChanged: onPageChanged,
-                  selectedIndex: selectedPage,
+                  onChanged: widget.onPageChanged,
+                  selectedIndex: widget.selectedPage,
                 ),
               ),
             ],

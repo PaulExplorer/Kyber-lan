@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/material.dart' as mt;
 import 'package:flutter/services.dart';
@@ -8,7 +11,9 @@ import 'package:kyber/kyber.dart';
 import 'package:kyber_launcher/core/config/colors.dart';
 import 'package:kyber_launcher/core/services/notification_service.dart';
 import 'package:kyber_launcher/features/kyber/helper/kyber_server_helper.dart';
+import 'package:kyber_launcher/features/maxima/models/maxima_game_instance.dart';
 import 'package:kyber_launcher/features/maxima/providers/maxima_cubit.dart';
+import 'package:kyber_launcher/features/maxima/services/maxima_instance_service.dart';
 import 'package:kyber_launcher/features/mod_browser/screens/mod_details.dart';
 import 'package:kyber_launcher/features/server_browser/dialogs/join_server_dialog.dart';
 import 'package:kyber_launcher/features/server_browser/models/server_entry.dart';
@@ -19,6 +24,7 @@ import 'package:kyber_launcher/features/server_moderation/providers/moderation_c
 import 'package:kyber_launcher/features/session/providers/session_cubit.dart';
 import 'package:kyber_launcher/gen/assets.gen.dart';
 import 'package:kyber_launcher/gen/fonts.gen.dart';
+import 'package:kyber_launcher/injection_container.dart';
 import 'package:kyber_launcher/shared/ui/ui.dart';
 import 'package:logging/logging.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
@@ -44,34 +50,7 @@ class _ServerModerationState extends State<ServerModeration> {
 
         if (widget.selectedPage == 1) {
           if (state.lanMode) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                KyberHeader(
-                  sections: [
-                    ExpandedHeaderSection(
-                      children: [Text('LAN SERVER'.toUpperCase())],
-                    ),
-                  ],
-                ),
-                const ContainerSeparator(),
-                const Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(20),
-                      child: Text(
-                        'This is a local LAN server. Online moderation, '
-                        'moderator lists and bans are not available.\n\n'
-                        'Use the Moderate tab for the live console and player '
-                        'teams, or the host settings panel to change server '
-                        'settings and relaunch.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
+            return const _LanManageView();
           }
 
           return Column(
@@ -1097,4 +1076,146 @@ class _TeamContainerState extends State<_TeamContainer> {
       size: 17,
     ),
   );
+}
+
+class _LanManageView extends StatefulWidget {
+  const _LanManageView();
+
+  @override
+  State<_LanManageView> createState() => _LanManageViewState();
+}
+
+class _LanManageViewState extends State<_LanManageView> {
+  List<String> _localIps = const [];
+  bool _stopping = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadLocalIps());
+  }
+
+  Future<void> _loadLocalIps() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      final ips = interfaces
+          .expand((i) => i.addresses)
+          .map((a) => a.address)
+          .toList();
+      if (mounted) {
+        setState(() => _localIps = ips);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _stopServer() async {
+    if (_stopping || !sl.isRegistered<MaximaGameInstance>()) {
+      return;
+    }
+
+    setState(() => _stopping = true);
+    try {
+      final instance = sl.get<MaximaGameInstance>();
+      try {
+        Process.killPid(instance.pid);
+      } catch (_) {}
+
+      await sl.get<MaximaInstanceService>().removeInstance(instance);
+      if (sl.isRegistered<MaximaGameInstance>()) {
+        sl.unregister<MaximaGameInstance>();
+      }
+
+      if (mounted) {
+        context.read<ModerationCubit>().unloadServer();
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _stopping = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        KyberHeader(
+          sections: [
+            ExpandedHeaderSection(
+              children: [Text('LAN SERVER'.toUpperCase())],
+            ),
+          ],
+        ),
+        const ContainerSeparator(),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'LOCAL NETWORK ADDRESS',
+                  style: TextStyle(
+                    fontFamily: FontFamily.battlefrontUI,
+                    fontSize: 16,
+                    color: kInactiveColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _localIps.isEmpty
+                      ? 'UNKNOWN (PORT 25200)'
+                      : _localIps.map((ip) => '$ip:25200').join('  |  '),
+                  style: TextStyle(
+                    fontFamily: FontFamily.battlefrontUI,
+                    fontSize: 18,
+                    color: kActiveColor,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [
+                    if (_localIps.isNotEmpty)
+                      KyberButton(
+                        text: 'COPY IP',
+                        onPressed: () {
+                          Clipboard.setData(
+                            ClipboardData(text: _localIps.first),
+                          );
+                          NotificationService.info(
+                            message: 'Copied ${_localIps.first} to clipboard',
+                          );
+                        },
+                      ),
+                    KyberButton(
+                      text: _stopping ? 'STOPPING...' : 'STOP SERVER',
+                      onPressed: _stopping
+                          ? null
+                          : () => unawaited(_stopServer()),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                const Text(
+                  'This is a local LAN server. Online moderator lists and '
+                  'permanent account bans are not available offline.\n\n'
+                  'Session bans (by player name), kicks, team swaps, and live '
+                  'commands are available in the Moderate tab and the right '
+                  'settings panel.',
+                  style: TextStyle(color: kInactiveColor),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

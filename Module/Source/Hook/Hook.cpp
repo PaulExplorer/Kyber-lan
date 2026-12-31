@@ -9,6 +9,7 @@
 #include <Base/Log.h>
 
 #include <cassert>
+#include <ios>
 
 namespace Kyber
 {
@@ -33,6 +34,13 @@ Hook::Status Hook::install()
     }
 
     m_hook = safetyhook::create_inline(target, replacement);
+    if (!m_hook || !*m_hook)
+    {
+        KYBER_LOG(Error, "Failed to install inline hook at " << std::hex << target);
+        trampoline = nullptr;
+        return Hook::Status::unknown;
+    }
+
     trampoline = m_hook->trampoline().data();
 
     return Hook::Status::success;
@@ -41,6 +49,7 @@ Hook::Status Hook::install()
 Hook::Status Hook::uninstall()
 {
     m_hook.reset();
+    trampoline = nullptr;
     return Hook::Status::success;
 }
 
